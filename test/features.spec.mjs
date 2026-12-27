@@ -2,6 +2,13 @@
 import { expect, test } from '@playwright/test';
 import { ORIGINS } from './sites.mjs';
 
+/** Does something, and tells what `at` says when the browser next draws. */
+const onNextFrame = async (p, at, act) => {
+  await p.evaluate((q) => { window.__first = new Promise((r) => { window.__watch = () => requestAnimationFrame(() => r(document.querySelector(q).textContent)); }); }, at);
+  await p.evaluate(`(${act})(); __watch()`);
+  return p.evaluate(() => window.__first);
+};
+
 // name: [address, what to do and report, when to start, browser options]
 const TRIES = {
  'Links and layouts keep their state': ['/', async (p) => { await p.click('#layout-count'); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); return p.textContent('#layout-count'); }],
@@ -65,6 +72,9 @@ const TRIES = {
  'a list drawn into a library\'s own document': ['/libs', async (p) => { for (let i = 0; i < 5; i++) { await p.click('#order'); await p.waitForTimeout(100); } return p.textContent('#orders'); }],
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
+ 'useTransition shows "pending" first, then draws once': ['/turns', async (p) => { const first = await onNextFrame(p, '#turn', () => { window.__rows = 0; document.querySelector('#turn').click(); }); await p.waitForSelector('#turn:has-text("idle 11 two")'); await p.waitForTimeout(200); return `${first}, then ${await p.textContent('#turn')}, ${await p.evaluate(() => window.__rows)} rows drawn`; }],
+ 'useOptimistic stays until a nested transition shows': ['/turns', async (p) => { await p.evaluate(() => { const b = document.querySelector('#save'); window.__seen = []; new MutationObserver(() => { if (window.__seen.at(-1) !== b.textContent) window.__seen.push(b.textContent); }).observe(b, { childList: true, subtree: true, characterData: true }); }); await p.click('#save'); await p.waitForSelector('#save:text-is("new")'); return p.evaluate(() => window.__seen.join(' > ')); }],
+ 'useDeferredValue shows the typed letter first': ['/turns', async (p) => { const first = await onNextFrame(p, '#found li:last-child', () => { const e = document.querySelector('#type'); e.focus(); document.execCommand('insertText', false, 'a'); }); await p.waitForFunction(() => document.querySelectorAll('#found li').length === 40); return `list "${first}", then "${await p.textContent('#found li:last-child')}"`; }],
 };
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.

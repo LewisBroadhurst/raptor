@@ -31,6 +31,7 @@ import { use, useSyncExternalStore } from './compat/render';
 import { lazy, Suspense } from './compat/suspense';
 
 const {
+	fail,
 	self,
 	transition,
 	useCallback,
@@ -62,15 +63,6 @@ function jsx(type, props, key) {
 	return createVNode(type, props, key);
 }
 
-/** Gives an error to the nearest boundary above `vnode`. */
-function fail(error, vnode) {
-	try {
-		options._catchError(error, vnode);
-	} catch (e) {
-		reportError(e);
-	}
-}
-
 /** Runs `fn` as if no transition had started: what it sets shows at once. */
 function atOnce(fn) {
 	const t = transition.current;
@@ -79,11 +71,13 @@ function atOnce(fn) {
 	transition.current = t;
 }
 
-function startTransition(fn, onError = reportError) {
+/** `late`: the component that shows "pending" first, before what `fn` sets. */
+function startTransition(fn, onError = reportError, late) {
 	const previous = transition.current;
-	const t = (transition.current = { n: 1, done: [] });
-	const finish = () => {
-		if (!--t.n) t.done.splice(0).forEach(f => f());
+	const t = (transition.current = { n: 1, done: [], late });
+	const end = () => {
+		if (result && result.then) hooks.waitForLate(t);
+		hooks.finish(t);
 	};
 	let result;
 	try {
@@ -93,11 +87,11 @@ function startTransition(fn, onError = reportError) {
 	}
 	transition.current = previous;
 	if (result && result.then)
-		result.then(finish, e => {
+		result.then(end, e => {
 			onError(e);
-			finish();
+			end();
 		});
-	else finish();
+	else end();
 	return t;
 }
 
@@ -108,7 +102,7 @@ function useTransition() {
 	const me = self();
 	const start = useCallback(fn => {
 		atOnce(() => setPending(true));
-		whenDone(startTransition(fn, e => fail(e, me._vnode)), () => setPending(false));
+		whenDone(startTransition(fn, e => fail(e, me._vnode), me), () => setPending(false));
 	}, []);
 	return [pending, start];
 }
@@ -138,6 +132,7 @@ function useOptimistic(value, reducer) {
 
 function useDeferredValue(value, initial) {
 	const [shown, show] = useState(() => (initial === undefined ? value : initial));
+	const next = useRef({}).current;
 	useLayoutEffect(() => {
 		let live = shown !== value;
 		const swap = () => {
@@ -146,7 +141,15 @@ function useDeferredValue(value, initial) {
 			if (wait) wait.then(swap);
 			else show(() => value);
 		};
-		swap();
+		next.swap = swap;
+		// After what is new is on screen. By then it may be newer still.
+		if (live && !next.due) {
+			next.due = true;
+			hooks.afterNextFrame(() => {
+				next.due = false;
+				next.swap();
+			}, hooks.LATE_TIMEOUT);
+		}
 		return () => (live = false);
 	}, [value, shown]);
 	return shown;
