@@ -19,7 +19,7 @@ export const RAPTOR = path.join(here, '../bin/raptor.mjs');
 export const siteOf = (kind) => path.join(realpathSync(os.tmpdir()), 'raptor-features', NEXT_VERSION, kind);
 
 export function run(cwd, command, ...args) {
-  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' } });
+  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: 'utf8', env: { ...process.env, PWD: cwd, NEXT_TELEMETRY_DISABLED: '1' } });
   if (status !== 0) throw new Error(`${command} ${args.join(' ')} failed in ${cwd}\n${stdout}\n${stderr}`);
   return stdout;
 }
