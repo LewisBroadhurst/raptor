@@ -93,6 +93,16 @@ test('goes on Next 16.5 and newer, and says when it is new to it', () => {
   }
 });
 
+test('a site builds with webpack too', () => {
+  const site = mkdtempSync(path.join(os.tmpdir(), 'raptor-webpack-'));
+  try {
+    cpSync(siteOf('raptor'), site, { recursive: true, filter: (file) => file !== path.join(siteOf('raptor'), '.next') });
+    run(site, 'node', NEXT, 'build', '--webpack');
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});
+
 test('a page loads less JavaScript than the limit', () => {
   const [react, raptor] = KINDS.map((kind) => {
     const build = path.join(siteOf(kind), '.next');
