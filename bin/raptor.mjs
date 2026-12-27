@@ -100,7 +100,7 @@ if (!restore && !TESTED.includes(pkg.version)) {
     : `Next ${pkg.version} changed files that Raptor replaces, and this Raptor hasn't been tested with it. Check your site before you put it live.`);
 }
 
-const { outputFiles } = await build({
+const library = {
   entryPoints: [path.join(src, 'react.js')],
   bundle: true, write: false, format: 'cjs', target: 'es2022',
   define: { STRESS: String(flag('stress')), LOG_PARTS: 'false', SLICE_MS: flag('stress') ? '-1' : '5' },
@@ -108,7 +108,12 @@ const { outputFiles } = await build({
   mangleProps: flag('debug') ? undefined : /^_[^_]/,
   reserveProps: /^_(payload|init|reactRetry|debugInfo)$/,
   alias: { preact: path.join(src, 'core/index.js'), 'preact/hooks': path.join(src, 'hooks/index.js') },
-});
+};
+// Raptor keeps some of its fields on props, components and page elements, where a short name
+// could be the site's own: Once UI has a prop called `s`. So each gets a mark in front.
+const { mangleCache } = await build({ ...library, mangleCache: {} });
+const marked = Object.fromEntries(Object.entries(mangleCache).map(([name, short]) => [name, `$$${short}`]));
+const { outputFiles } = await build({ ...library, mangleCache: marked });
 const code = outputFiles[0].text;
 
 // `next dev` keeps React and Next's router, whose warnings and hot reloading it is built on.
@@ -170,7 +175,9 @@ if (router) {
       },
     }],
   });
-  put(path.join(client, 'raptor.js'), outputFiles[0].text);
+  // Webpack builds the Pages Router's half of Next too, where it doesn't know the reader by name.
+  const reader = 'require("react-server-dom-webpack/client")';
+  put(path.join(client, 'raptor.js'), outputFiles[0].text.replace(reader, `(process.env.TURBOPACK?${reader}:require("../compiled/react-server-dom-webpack/client.browser"))`));
 }
 
 // What reads a page's data. Packing up what a server action is given is about a quarter
