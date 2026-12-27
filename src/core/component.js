@@ -125,6 +125,10 @@ export function getDomSibling(vnode, childIndex) {
  * @type {Array<import('./internal').Component>}
  */
 const rerenderQueue = [];
+// How many of them process() has looked at, and the least depth among those it
+// has not sorted since.
+let seen = 0,
+	top = Infinity;
 
 /*
  * The value of `Component.debounce` must asynchronously invoke the passed in callback. It is
@@ -204,7 +208,6 @@ function process() {
 	let flushed = false;
 	try {
 		let c,
-			l = 1,
 			oldVNode,
 			newVNode,
 			oldDom,
@@ -229,18 +232,19 @@ function process() {
 				flushed = true;
 			}
 
-			// Keep the rerender queue sorted by (depth, insertion order). The queue
-			// will initially be sorted on the first iteration only if it has more than 1 item.
-			//
-			// New items can be added to the queue e.g. when rerendering a provider, so we want to
-			// keep the order from top to bottom with those new items so we can handle them in a
-			// single pass
-			if (rerenderQueue.length > l) {
+			// Render by (depth, insertion order), also what is added on the way, e.g. when
+			// rerendering a provider, so that a single pass handles it all. Sort only when
+			// the next one is deeper than a new one: with thousands of providers, sorting
+			// each time one adds its readers takes longer than rendering them.
+			for (; seen < rerenderQueue.length; seen++) {
+				top = Math.min(top, rerenderQueue[seen]._vnode._depth);
+			}
+			if (seen && rerenderQueue[0]._vnode._depth > top) {
 				rerenderQueue.sort(depthSort);
+				top = Infinity;
 			}
 
-			c = rerenderQueue.shift();
-			l = rerenderQueue.length;
+			if ((c = rerenderQueue.shift())) seen--;
 
 			// Re-render the component in place, unless it was unmounted or a
 			// cleanup above already flushed the queue.
