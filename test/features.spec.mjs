@@ -74,10 +74,10 @@ const TRIES = {
 const late = (p, id) => p.request.get(new URL(`/late/open?id=${id}`, p.url()).href);
 const texts = async (p, ...all) => { const o = []; for (const x of all) o.push(await p.textContent(x)); return o.join(' '); };
 const counts = async (p, ...all) => { for (const x of all) { await p.click(x); await expect(p.locator(x)).toHaveText('1', { timeout: 4000 }); } return texts(p, ...all); };
-const start = (kind) => async (p) => {
+const start = (kind, link) => async (p) => {
   const id = `${kind}-${Math.random()}`;
   const to = `/late/${kind}?id=${id}`;
-  await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
+  if (link) await p.evaluate((x) => window.next.router.push(x), to); else await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
   return id;
 };
 const LATE = {
@@ -89,8 +89,10 @@ const LATE = {
 };
 const KIND = ['inside', 'drawer', 'dialog', 'boundary', 'ready'];
 Object.entries(LATE).forEach(([name, act], i) => {
-  TRIES[`${name}, first load`] = ['/a', (p) => act(p, start(KIND[i]))];
+  TRIES[`${name}, first load`] = ['/a', (p) => act(p, start(KIND[i], false))];
+  TRIES[`${name}, after a link`] = ['/a', (p) => act(p, start(KIND[i], true))];
 });
+TRIES['a page waits for late data it shows'] = ['/a', async (p) => { const id = await start('drawn', true)(p); const o = []; for (const x of ['', '-2']) { await p.waitForTimeout(400); o.push(await p.textContent('h1')); await late(p, id + x); } await p.waitForSelector('#frame'); const o2 = await counts(p, '#add', '#cart-count', '#second-count', '#after'); return [...o, o2, await p.locator('#frame').innerText(), await p.evaluate(() => window.__log.join())].join(' | '); }];
 // The page and its data are here, but for the data of one thing in it that shows: that comes last.
 TRIES['HTML before the data it shows'] = ['/a', async (p) => {
   const id = Math.random();

@@ -187,7 +187,8 @@ const settledOwn = new WeakSet();
 export const isPart = type =>
 	typeof type == 'string' && !/^(html|head|body)$/.test(type);
 
-const NOTE = 1;
+export const ALL = 1;
+const NOTE = 2;
 
 /** Data that is only in a component's props, and still on its way. */
 export const late = new Set();
@@ -210,8 +211,8 @@ export const arrived = promises =>
 /**
  * Everything under `root` that is still on its way and has no Suspense
  * boundary of its own, as one promise, or undefined when it is all here.
- * For a part of the page (`own`) it is false when all that is missing is `late`:
- * only a draw can tell whether the component it is given to shows it. `how`:
+ * It is false when all that is missing is `late`: only a draw can tell whether
+ * the component it is given to shows it. `how`: ALL waits for that as well, and
  * NOTE only makes a note of what is late.
  */
 export function settle(root, own, how) {
@@ -246,7 +247,7 @@ export function settle(root, own, how) {
 				const { children, ...rest } = x.props;
 				stack.push(rest);
 			} else if (resolveType(type) !== builtins['react.suspense'])
-				(own && type && !/^s/.test(typeof type) ? given : stack).push(x.props);
+				(how != ALL && type && !/^s/.test(typeof type) ? given : stack).push(x.props);
 		} else if (x instanceof Map) {
 			for (const y of x.values()) stack.push(y);
 		} else if (x.then) {
