@@ -46,20 +46,26 @@ changed the files it replaces, so check your site before you put it live.
 
 ## Results
 
-JavaScript an average page downloads, gzipped, on production builds of six sites:
+JavaScript an average page downloads, gzipped, on production builds of eleven sites:
 
 | Site | React and Next | Raptor | Less |
 | --- | --- | --- | --- |
-| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 47 KB | 68% |
+| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 48 KB | 67% |
 | [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 94 KB | 51% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
 | [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard), 19 pages | 472 KB | 371 KB | 21% |
 | [TailAdmin](https://github.com/TailAdmin/free-nextjs-admin-dashboard), 17 pages | 379 KB | 279 KB | 26% |
+| [Fumadocs example](https://github.com/fuma-nama/fumadocs/tree/dev/examples/next), 3 pages | 276 KB | 178 KB | 35% |
+| [Magic Portfolio](https://github.com/once-ui-system/magic-portfolio), 19 pages | 334 KB | 236 KB | 29% |
+| [Tailwind blog](https://github.com/timlrx/tailwind-nextjs-starter-blog), 54 pages, built with webpack | 256 KB | 200 KB | 22% |
+| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template), 9 pages | 544 KB | 437 KB | 20% |
+| [Mantine dashboard](https://github.com/design-sparx/mantine-analytics-dashboard), 39 pages | 877 KB | 781 KB | 11% |
 
-Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. The open-source sites were moved to Next
-16.5 first, and their figures include code fetched ahead for other pages. StratDeck's is each page's own code: with
-what's fetched ahead it's 227 KB to 129 KB, 43% less.
+Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. With webpack it's nearer 55 KB, because
+much of Next's own router stays in. The open-source sites were moved to Next 16.5 first, and their figures include code
+fetched ahead for other pages. StratDeck's is each page's own code: with what's fetched ahead it's 227 KB to 129 KB, 43%
+less.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 
@@ -78,7 +84,7 @@ an earlier version that was about 6 KB bigger. StratDeck's live site still runs 
 
 - **The library** is a fork of [Preact](https://github.com/preactjs/preact) that reads React Server Components and
   attaches to a page in parts: what's on screen first, the rest when the browser is idle, and whatever you touch at
-  once. It's 16.0 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
+  once. It's 16.1 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
 - **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from
   the file Next already built, and keeps the layouts two pages share.
 - **The rest of Next** that every page loads is about 70 small files. Raptor packs what it needs of them into one,
@@ -104,13 +110,13 @@ runs the real React.
 
 ## How it's checked
 
-[Playwright](https://playwright.dev) runs 59 checks of Next's features on the same site with React and with Raptor,
+[Playwright](https://playwright.dev) runs 60 checks of Next's features on the same site with React and with Raptor,
 in Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
 `--restore` puts Next back, that `next dev` works, and that a page stays under a size limit. This runs on every change,
 for each Next 16.5 release, and each week on the newest Next and the preview of the next one.
 
 `test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists
-every difference. Five open-source sites go through it in CI, each week and whenever Raptor's code changes:
+every difference. Ten open-source sites go through it in CI, each week and whenever Raptor's code changes:
 
 | Site | What it adds |
 | --- | --- |
@@ -119,10 +125,16 @@ every difference. Five open-source sites go through it in CI, each week and when
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard) | Radix, Recharts |
 | [TailAdmin](https://github.com/TailAdmin/free-nextjs-admin-dashboard) | Base UI, ApexCharts, FullCalendar, next-intl |
 | [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard) | React Aria, Leaflet |
+| [Mantine dashboard](https://github.com/design-sparx/mantine-analytics-dashboard) | Mantine, Tiptap, dnd-kit, the React Compiler |
+| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template) | MUI, Emotion, Formik, SWR |
+| [Magic Portfolio](https://github.com/once-ui-system/magic-portfolio) | Once UI, Sass, MDX, `<html>` drawn by a client component |
+| [Tailwind blog](https://github.com/timlrx/tailwind-nextjs-starter-blog) | webpack, Headless UI, kbar, Contentlayer |
+| [Fumadocs example](https://github.com/fuma-nama/fumadocs/tree/dev/examples/next) | Fumadocs |
 
-They have found five bugs that StratDeck never hit, all fixed: crashes with Recharts and React Aria, charts losing their
-colours, closed menus showing their links, and a button showing `[object Object]`. StratDeck's 34 end-to-end tests pass
-too, apart from one that sometimes fails with React as well.
+They have found seven bugs that StratDeck never hit, all fixed: crashes with Recharts, React Aria and any component with a
+prop called `s`, charts losing their colours, closed menus showing their links, a button showing `[object Object]`, and
+sites that wouldn't build with webpack. StratDeck's 34 end-to-end tests pass too, apart from one that sometimes fails
+with React as well.
 
 In Safari on an iPhone 18 Pro simulator, 29 of the same features gave the same result with React and with Raptor. That
 was a one-off, by hand.
@@ -132,7 +144,7 @@ npm install
 npx playwright install chromium webkit
 npm test                                     # everything on the test site
 NEXT_VERSION=16.5.0 npm test                 # on another version of Next
-node test/outside.mjs blog                   # or portfolio, dashboard, tailadmin, nextadmin
+node test/outside.mjs blog                   # or another name from test/outside.mjs
 node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-raptor
 ```
 
