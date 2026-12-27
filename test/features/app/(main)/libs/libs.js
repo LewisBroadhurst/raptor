@@ -104,3 +104,13 @@ export function Answer() {
   };
   return <><button id="read" onClick={() => setTimeout(read)}>Read</button><button id="answer" ref={button} onClick={() => setPresses(presses + 1)}>{presses}{text}</button></>;
 }
+
+// As Once UI does: props with one-letter names, here every one there is. Raptor's own must not clash with them.
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$'];
+function Short(props) {
+  return <i>{LETTERS.filter((x) => props[x]?.hide).length}</i>;
+}
+export function ShortProps() {
+  const [on, turn] = useReducer((x) => !x, true);
+  return <button id="short" onClick={turn}>{on && <Short {...Object.fromEntries(LETTERS.map((x) => [x, { hide: true }]))} />} short</button>;
+}
