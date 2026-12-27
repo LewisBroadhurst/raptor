@@ -1,6 +1,7 @@
 // Turns what Next's Flight client hands over (React elements, lazy chunks and
 // built-in symbols) into vnodes, and waits for the parts still downloading.
 import { BaseComponent } from './component';
+import options from './options';
 import { createElement, createVNode, Fragment } from './create-element';
 import { SVG_NAMESPACE, VNODE_MARKER } from './constants';
 
@@ -21,8 +22,27 @@ export const fromServer = new WeakSet();
 export const isLazy = x => x.$$typeof === LAZY;
 export const read = lazy => lazy._init(lazy._payload);
 
+/** Whether a component has a Suspense above it, besides the root's own. */
+export function hasBoundary(c) {
+	for (let v = c._vnode; (v = v._parent); )
+		if (v.type == builtins['react.suspense'] && !v.props._isRoot) return true;
+}
+
 function LazyNode(props) {
-	return read(props.l);
+	if (!this._alone) {
+		try {
+			return read(props.l);
+		} catch (e) {
+			if (!e || !e.then || props.alone || options._busy || hasBoundary(this))
+				throw e;
+			// Nothing foresaw this: only this place stays empty, not the page.
+			this._alone = true;
+		}
+	}
+	return createVNode(builtins['react.suspense'], {
+		fallback: null,
+		children: createVNode(LazyNode, { l: props.l, alone: true })
+	});
 }
 
 /** A promise's value, or throws: itself while pending, its error if it failed. */
@@ -167,34 +187,66 @@ const settledOwn = new WeakSet();
 export const isPart = type =>
 	typeof type == 'string' && !/^(html|head|body)$/.test(type);
 
+const NOTE = 1;
+
+/** Data that is only in a component's props, and still on its way. */
+export const late = new Set();
+
+/** Once it is here, there can be more in it. */
+function noteLate(lazy, p) {
+	if (late.has(p)) return;
+	late.add(p);
+	const done = () => {
+		late.delete(p);
+		settle(lazy, true, NOTE);
+	};
+	p.then(done, done);
+}
+
+/** When all of these are here, or failed. */
+export const arrived = promises =>
+	Promise.all(promises.map(p => new Promise(r => p.then(r, r))));
+
 /**
  * Everything under `root` that is still on its way and has no Suspense
  * boundary of its own, as one promise, or undefined when it is all here.
+ * For a part of the page (`own`) it is false when all that is missing is `late`:
+ * only a draw can tell whether the component it is given to shows it. `how`:
+ * NOTE only makes a note of what is late.
  */
-export function settle(root, own) {
+export function settle(root, own, how) {
 	const settled = own ? settledOwn : settledAll;
 	const pending = [];
 	const seen = new Set();
 	const stack = [root];
-	while (stack.length) {
+	const given = [];
+	let isLate = how == NOTE;
+	let found;
+	const wait = (lazy, isCode) => {
+		try {
+			stack.push(read(lazy));
+		} catch (e) {
+			if (!e || !e.then) return;
+			if (how == NOTE || (isLate && !isCode)) noteLate(lazy, (found = e));
+			else pending.push(e);
+		}
+	};
+	while (stack.length || given.length) {
+		if (!stack.length) isLate = stack.push(given.pop());
 		const x = stack.pop();
 		if (!x || typeof x != 'object' || settled.has(x) || seen.has(x)) continue;
 		seen.add(x);
 		if (Array.isArray(x)) {
 			for (const y of x) if (y && typeof y == 'object') stack.push(y);
-		} else if (isLazy(x)) {
-			try {
-				stack.push(read(x));
-			} catch (e) {
-				if (e && e.then) pending.push(e);
-			}
-		} else if (x.$$typeof === ELEMENT) {
-			stack.push(x.type);
-			if (own && isPart(x.type)) {
+		} else if (isLazy(x)) wait(x);
+		else if (x.$$typeof === ELEMENT) {
+			const { type } = x;
+			if (type && isLazy(type)) wait(type, true);
+			if (own && !isLate && isPart(type)) {
 				const { children, ...rest } = x.props;
 				stack.push(rest);
-			} else if (resolveType(x.type) !== builtins['react.suspense'])
-				stack.push(x.props);
+			} else if (resolveType(type) !== builtins['react.suspense'])
+				(own && type && !/^s/.test(typeof type) ? given : stack).push(x.props);
 		} else if (x instanceof Map) {
 			for (const y of x.values()) stack.push(y);
 		} else if (x.then) {
@@ -212,8 +264,8 @@ export function settle(root, own) {
 			}
 		}
 	}
-	if (pending.length)
-		return Promise.all(pending.map(p => new Promise(r => p.then(r, r))));
+	if (pending.length) return arrived(pending);
+	if (found) return false;
 	seen.forEach(x => settled.add(x));
 }
 

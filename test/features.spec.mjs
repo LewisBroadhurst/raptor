@@ -1,4 +1,5 @@
 // Runs each of Next's features on the same site with React and with Raptor. Both must do the same.
+import http from 'node:http';
 import { expect, test } from '@playwright/test';
 import { ORIGINS } from './sites.mjs';
 
@@ -67,6 +68,62 @@ const TRIES = {
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
  'props with one-letter names': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.textContent('#short')); await p.click('#short'); await p.waitForTimeout(100); } return o.join(' | '); }],
 };
+
+// Data a component is given and doesn't show, such as what is in a closed drawer, holds up nothing.
+// It is late until we ask for /late/open, so none of this depends on how fast anything is.
+const late = (p, id) => p.request.get(new URL(`/late/open?id=${id}`, p.url()).href);
+const texts = async (p, ...all) => { const o = []; for (const x of all) o.push(await p.textContent(x)); return o.join(' '); };
+const counts = async (p, ...all) => { for (const x of all) { await p.click(x); await expect(p.locator(x)).toHaveText('1', { timeout: 4000 }); } return texts(p, ...all); };
+const start = (kind) => async (p) => {
+  const id = `${kind}-${Math.random()}`;
+  const to = `/late/${kind}?id=${id}`;
+  await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
+  return id;
+};
+const LATE = {
+ 'late data nobody sees': async (p, open) => { const id = await open(p); const o = [await counts(p, '#layout-count', '#add', '#after')]; await late(p, id); await p.waitForTimeout(300); await p.click('#open'); o.push(await counts(p, '#cart-count'), await texts(p, '#layout-count', '#add', '#after')); return o.join(' | '); },
+ 'opening a drawer before its data is here': async (p, open) => { const id = await open(p); const o = [await counts(p, '#add')]; await p.click('#open'); await p.waitForTimeout(300); o.push(await p.locator('aside').count(), await texts(p, 'h1', '#open')); await late(p, id); o.push(await counts(p, '#cart-count'), await texts(p, '#add', '#open')); return o.join(' | '); },
+ 'a dialog opened through a context before its data is here': async (p, open) => { const id = await open(p); await p.click('#open'); await p.waitForTimeout(300); const o = [await p.locator('#overlay').count(), await p.locator('aside').count()]; await late(p, id); o.push(await counts(p, '#cart-count'), await p.locator('#overlay').count()); return o.join(' | '); },
+ 'a fallback above a drawer opened early': async (p, open) => { const id = await open(p); const o = [await counts(p, '#add')]; await p.click('#open'); await p.waitForSelector('#wait'); o.push(await p.isVisible('#add'), await counts(p, '#after')); await late(p, id); o.push(await counts(p, '#cart-count'), await texts(p, '#add')); return o.join(' | '); },
+ 'what shows until the browser is ready stays until the data is here': async (p, open) => { const id = await open(p); const o = []; await p.waitForSelector('#skeleton'); await p.waitForTimeout(300); o.push(await p.locator('#skeleton').count(), await p.locator('#ready').count()); await late(p, id); o.push(await counts(p, '#cart-count'), await p.locator('#skeleton').count()); return o.join(' | '); },
+};
+const KIND = ['inside', 'drawer', 'dialog', 'boundary', 'ready'];
+Object.entries(LATE).forEach(([name, act], i) => {
+  TRIES[`${name}, first load`] = ['/a', (p) => act(p, start(KIND[i]))];
+});
+// The page and its data are here, but for the data of one thing in it that shows: that comes last.
+TRIES['HTML before the data it shows'] = ['/a', async (p) => {
+  const id = Math.random();
+  const { port } = new URL(p.url());
+  let release;
+  const released = new Promise((done) => { release = done; });
+  const proxy = http.createServer((request, response) => http.get({ port, path: request.url, headers: { ...request.headers, 'accept-encoding': 'identity' } }, async (from) => {
+    response.writeHead(from.statusCode, from.headers);
+    for await (const chunk of from) {
+      const text = `${chunk}`;
+      const at = request.url.startsWith('/late/drawn') ? text.indexOf('\\"id\\":\\"second\\"') : -1;
+      const cut = at < 0 ? text.length : text.lastIndexOf('<script', at);
+      response.write(text.slice(0, cut));
+      if (at < 0) continue;
+      await released;
+      response.write(text.slice(cut));
+    }
+    response.end();
+  }));
+  await new Promise((done) => proxy.listen(0, done));
+  setTimeout(() => late(p, id), 300);
+  setTimeout(() => late(p, `${id}-2`), 600);
+  await p.goto(`http://localhost:${proxy.address().port}/late/drawn?id=${id}`, { waitUntil: 'commit' });
+  await p.waitForSelector('#last');
+  await p.waitForTimeout(600);
+  const o = [await p.evaluate(() => `${window.__log}`), await p.locator('#frame').innerText()];
+  release();
+  await p.waitForFunction(() => window.__log);
+  o.push(await counts(p, '#add', '#cart-count', '#second-count', '#after'), await p.locator('#frame').innerText(), await p.evaluate(() => `${window.__log} ${document.querySelector('label').htmlFor === document.querySelector('input').id}`));
+  proxy.closeAllConnections();
+  proxy.close();
+  return o.join(' | ');
+}];
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
 const MISSING = ['View transitions'];

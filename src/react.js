@@ -435,7 +435,7 @@ export const ReactDOM = {
 	version
 };
 
-const rootOf = children => createElement(Suspense, { fallback: null }, children);
+const rootOf = children => createElement(Suspense, { fallback: null, _isRoot: true }, children);
 
 function report({ onCaughtError } = {}) {
 	if (onCaughtError)
