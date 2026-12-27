@@ -66,6 +66,7 @@ const TRIES = {
  'a list drawn into a library\'s own document': ['/libs', async (p) => { for (let i = 0; i < 5; i++) { await p.click('#order'); await p.waitForTimeout(100); } return p.textContent('#orders'); }],
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
+ 'props with one-letter names': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.textContent('#short')); await p.click('#short'); await p.waitForTimeout(100); } return o.join(' | '); }],
 };
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
