@@ -2,12 +2,14 @@ import { clear } from './slice';
 import {
 	COMPONENT_DIRTY,
 	COMPONENT_FORCE,
+	INSERT_VNODE,
 	MODE_HYDRATE,
 	NULL,
 	VNODE_MARKER
 } from './constants';
 import { Fragment } from './create-element';
 import { commitRoot, diff } from './diff/index';
+import { begin, flush, move } from './diff/later';
 import options from './options';
 import { assign } from './util';
 
@@ -179,6 +181,7 @@ function commitAll(done) {
 	const refs = done.flatMap(d => d[2]);
 	// A later render of the same update can take off what an earlier one drew.
 	const queue = done.flatMap(d => d[0]).filter(c => c._parentDom);
+	flush();
 	if (done[0]) commitRoot(queue, done[0][1], refs);
 }
 
@@ -191,6 +194,7 @@ function process() {
 	// draw and answer in between, however long effects go on updating.
 	let later = [];
 	let flushed = false;
+	const end = begin(true);
 	try {
 		let c,
 			l = 1,
@@ -262,6 +266,7 @@ function process() {
 
 				newVNode._original = oldVNode._original;
 				newVNode._parent._children[newVNode._index] = newVNode;
+				if (newVNode._flags & INSERT_VNODE) move(newVNode, parentDom);
 				done.push([commitQueue, newVNode, refQueue]);
 				oldVNode._parent = oldVNode._dom = NULL;
 
@@ -283,8 +288,9 @@ function process() {
 			}
 		}
 	} finally {
-		// Only after a crash: what was drawn before it still has to be told.
-		if (done.length) commitAll(done);
+		// Only after a crash: what was drawn before it still has to be shown and told.
+		commitAll(done);
+		end();
 		rerenderQueue.push(...later);
 		if ((rerenderCount = rerenderQueue.length)) {
 			(later.length ? setTimeout : prevDebounce || queueMicrotask)(process);

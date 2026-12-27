@@ -1,6 +1,7 @@
 import options from './options';
 import { again } from './component';
 import { commitRoot } from './diff/index';
+import { begin } from './diff/later';
 
 // Attaching to the server's page happens in parts. An element that came from
 // the server's data is a safe place to stop: its extent on the page is known,
@@ -133,6 +134,7 @@ function attach(p, until) {
 	running = half = p;
 	deadline = until;
 	options._busy = true;
+	const end = begin(false);
 	try {
 		if (!p.steps) {
 			p.steps = [];
@@ -148,6 +150,8 @@ function attach(p, until) {
 		deadline = Infinity;
 		freed();
 		throw e;
+	} finally {
+		end();
 	}
 	running = null;
 	deadline = Infinity;
