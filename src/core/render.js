@@ -2,6 +2,7 @@ import { EMPTY_OBJ, MODE_HYDRATE, NULL } from './constants';
 import { commitRoot, diff } from './diff/index';
 import { createVNode, Fragment } from './create-element';
 import options from './options';
+import { urgently } from './component';
 import { settle } from './react-nodes';
 import { finish, part } from './slice';
 import { slice } from './util';
@@ -62,9 +63,11 @@ export function render(vnode, parentDom) {
 		);
 		return;
 	}
-	draw(commitQueue, refQueue);
-	// Flush all queued effects
-	commitRoot(commitQueue, root, refQueue);
+	urgently(() => {
+		draw(commitQueue, refQueue);
+		// Flush all queued effects
+		commitRoot(commitQueue, root, refQueue);
+	});
 
 	// The live children are tracked on _children after diffing.
 	root.props.children = NULL;

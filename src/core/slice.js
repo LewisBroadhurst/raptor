@@ -1,5 +1,5 @@
 import options from './options';
-import { again } from './component';
+import { again, urgently } from './component';
 import { commitRoot } from './diff/index';
 
 // Attaching to the server's page happens in parts. An element that came from
@@ -118,7 +118,9 @@ const log = (p, how, from) =>
 		(p.dom.localName || 'document') + '.' + ('' + p.dom.className).slice(0, 50)
 	]);
 
-function attach(p, until) {
+const attach = (p, until) => urgently(() => attachPart(p, until));
+
+function attachPart(p, until) {
 	const from = LOG_PARTS && performance.now();
 	// Once started, a part goes through to the end: all its own code comes first.
 	const wait = !p.steps && p.settle();

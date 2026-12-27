@@ -1,5 +1,6 @@
 import { NULL, SVG_NAMESPACE } from '../constants';
 import options from '../options';
+import { isDiscrete, urgently } from '../component';
 
 // Per-instance unique key for the event clock stamp. Each Preact copy on the
 // page gets its own Symbol so that stamps on shared event objects can never
@@ -170,7 +171,11 @@ function createEventProxy(name) {
 			} else if (e[EVENT_DISPATCHED] < this._attached[name]) {
 				return;
 			}
-			return eventHandler(options.event ? options.event(e) : e);
+			// Nothing in a shadow root is told of by `window.event`.
+			return urgently(
+				() => eventHandler(options.event ? options.event(e) : e),
+				isDiscrete(e)
+			);
 		}
 	};
 }

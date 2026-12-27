@@ -83,3 +83,24 @@ export function FoldPanel() {
   useLayoutEffect(() => { seen.current.push(`panel ${step}`); }, [seen, step]);
   return <div id="panel" {...props} ref={(x) => { props.ref.current = x; if (x) x.seen = seen.current; }}>Inside</div>;
 }
+
+// An answer that comes in many small pieces, and a button pressed while one of them is about to be drawn.
+let draws = 0;
+export function Answer() {
+  const [text, setText] = useState('');
+  const [presses, setPresses] = useState(0);
+  const button = useRef(null);
+  draws++;
+  const read = async () => {
+    const pieces = new ReadableStream({ start(c) { for (let i = 0; i < 200; i++) c.enqueue('.'); c.close(); } }).getReader();
+    draws = 0;
+    for (let piece; !(piece = await pieces.read()).done;) setText((t) => t + piece.value);
+    await new Promise((done) => setTimeout(done, 100));
+    const first = draws;
+    setText((t) => `${t}!`);
+    button.current.click();
+    await null;
+    button.current.title = `${first < 10 ? 'drawn together' : `drawn ${first} times`}, ${button.current.textContent.length}`;
+  };
+  return <><button id="read" onClick={() => setTimeout(read)}>Read</button><button id="answer" ref={button} onClick={() => setPresses(presses + 1)}>{presses}{text}</button></>;
+}

@@ -1,4 +1,3 @@
-import { resetRenderCount } from '../component';
 import options from '../options';
 import {
 	COMPONENT_DIRTY,
@@ -57,8 +56,5 @@ export function _catchError(error, vnode, oldVNode, errorInfo) {
 		}
 	}
 
-	// Reset rerender count to 0, so that the next render will not be skipped
-	// when we leverage prefresh
-	resetRenderCount();
 	throw error;
 }

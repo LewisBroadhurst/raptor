@@ -133,27 +133,52 @@ const rerenderQueue = [];
  * * [Callbacks synchronous and asynchronous](https://blog.ometer.com/2011/07/24/callbacks-synchronous-and-asynchronous/)
  */
 
-let prevDebounce,
-	rerenderCount = 0;
+// The events React answers before anything else: each is one thing the reader did.
+const DISCRETE =
+	/^((before)?(input|toggle)|(aux|dbl)?click|(before|after)?blur|(key|mouse|pointer)(down|up)|(pointer|touch)?cancel|touch(start|end)|composition(start|end|update)|drag(start|end)|focus(in|out)?|fullscreen(change|error)|(hash|rate|selection|volume)?change|select(start)?|close|contextmenu|copy|cut|drop|invalid|keypress|paste|pause|play|popstate|reset|seeked|submit|textInput)$/;
 
-export function resetRenderCount() {
-	rerenderCount = 0;
+/** Whether the browser is telling us of such an event. */
+export const isDiscrete = e => !!e && DISCRETE.test(e.type);
+
+let inMicrotask, inTask, processing, urgent, channel;
+
+/** Runs `fn`. What it changes is drawn before the browser paints, or can wait if not `now`. */
+export function urgently(fn, now = true) {
+	const before = urgent;
+	urgent = now;
+	try {
+		return fn();
+	} finally {
+		urgent = before;
+	}
 }
 
 /**
- * Enqueue a rerender of a component
+ * Enqueue a rerender of a component. As in React, what an event of the reader's
+ * changes is drawn right after it. The rest is drawn in a task, all at once
+ * however many updates come before it.
  * @param {import('./internal').Component} c The component to rerender
  */
 export function enqueueRender(c) {
-	if (
-		(!(c._bits & COMPONENT_DIRTY) &&
-			((c._bits |= COMPONENT_DIRTY),
-			rerenderQueue.push(c),
-			!rerenderCount++)) ||
-		prevDebounce != options.debounceRendering
-	) {
-		prevDebounce = options.debounceRendering;
-		(prevDebounce || queueMicrotask)(process);
+	if (!(c._bits & COMPONENT_DIRTY)) {
+		c._bits |= COMPONENT_DIRTY;
+		rerenderQueue.push(c);
+	}
+	if (options.debounceRendering) options.debounceRendering(process);
+	else if (processing || inMicrotask) return;
+	else if (urgent ?? isDiscrete(window.event)) {
+		inMicrotask = true;
+		queueMicrotask(process);
+	} else if (!inTask) {
+		inTask = true;
+		if (!channel) {
+			channel = new MessageChannel();
+			channel.port1.onmessage = () => {
+				inTask = false;
+				process();
+			};
+		}
+		channel.port2.postMessage(0);
 	}
 }
 
@@ -184,6 +209,7 @@ function commitAll(done) {
 
 /** Flush the render queue by rerendering all queued components */
 function process() {
+	inMicrotask = false;
 	// Updates wait for the page to be attached. Input finishes that first.
 	if (options._busy) return void (options._wake = process);
 	const done = [];
@@ -191,6 +217,8 @@ function process() {
 	// draw and answer in between, however long effects go on updating.
 	let later = [];
 	let flushed = false;
+	const outer = processing;
+	processing = true;
 	try {
 		let c,
 			l = 1,
@@ -201,8 +229,6 @@ function process() {
 			commitQueue,
 			refQueue;
 
-		// Don't update `renderCount` yet. Keep its value non-zero to prevent unnecessary
-		// process() calls from getting scheduled while `queue` is still being consumed.
 		while (rerenderQueue.length || done.length) {
 			if (!rerenderQueue.length) {
 				commitAll(done);
@@ -285,9 +311,8 @@ function process() {
 	} finally {
 		// Only after a crash: what was drawn before it still has to be told.
 		if (done.length) commitAll(done);
+		processing = outer;
 		rerenderQueue.push(...later);
-		if ((rerenderCount = rerenderQueue.length)) {
-			(later.length ? setTimeout : prevDebounce || queueMicrotask)(process);
-		}
+		if (rerenderQueue.length) (later.length ? setTimeout : queueMicrotask)(process);
 	}
 }
