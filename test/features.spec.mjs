@@ -66,6 +66,8 @@ const TRIES = {
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
  'props with one-letter names': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.textContent('#short')); await p.click('#short'); await p.waitForTimeout(100); } return o.join(' | '); }],
+ // Sorting all that wait each time a row adds one makes the time grow with the square of the rows: 90000 sorted here.
+ 'many rows that each tell another': ['/boxes', async (p) => { await p.evaluate(() => { window.sorted = 0; const { sort } = Array.prototype; Array.prototype.sort = function (by) { window.sorted += this.length; return sort.call(this, by); }; }); await p.click('#all'); await p.waitForSelector('#drawn:not(:empty)'); const drawn = (await p.textContent('#drawn')).split(','); return `${await p.textContent('#boxes') === '1'.repeat(300)} ${['box', 'mark'].map((x) => drawn.filter((y) => y === x).length)} ${await p.evaluate(() => window.sorted < 5000)}`; }],
 };
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
