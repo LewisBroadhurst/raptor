@@ -66,6 +66,7 @@ const TRIES = {
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'a long list that changes as it is attached': ['/a', async (p) => { await p.addInitScript(() => { const all = Object.getPrototypeOf(new Set().values()), next = all.next; window.__steps = 0; all.next = function () { window.__steps++; return next.call(this); }; }); await p.goto(new URL('/cards', p.url()).href); await p.waitForFunction(() => document.querySelectorAll('.ready').length === 600); return `each card looks at few others: ${await p.evaluate(() => window.__steps < 300 * 40 || window.__steps)}`; }],
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
+ 'props with one-letter names': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.textContent('#short')); await p.click('#short'); await p.waitForTimeout(100); } return o.join(' | '); }],
 };
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.

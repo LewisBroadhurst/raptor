@@ -83,3 +83,13 @@ export function FoldPanel() {
   useLayoutEffect(() => { seen.current.push(`panel ${step}`); }, [seen, step]);
   return <div id="panel" {...props} ref={(x) => { props.ref.current = x; if (x) x.seen = seen.current; }}>Inside</div>;
 }
+
+// As Once UI does: props with one-letter names, here every one there is. Raptor's own must not clash with them.
+const LETTERS = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$'];
+function Short(props) {
+  return <i>{LETTERS.filter((x) => props[x]?.hide).length}</i>;
+}
+export function ShortProps() {
+  const [on, turn] = useReducer((x) => !x, true);
+  return <button id="short" onClick={turn}>{on && <Short {...Object.fromEntries(LETTERS.map((x) => [x, { hide: true }]))} />} short</button>;
+}
