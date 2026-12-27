@@ -83,3 +83,16 @@ export function FoldPanel() {
   useLayoutEffect(() => { seen.current.push(`panel ${step}`); }, [seen, step]);
   return <div id="panel" {...props} ref={(x) => { props.ref.current = x; if (x) x.seen = seen.current; }}>Inside</div>;
 }
+
+// Tries to stop a scroll. React only lets the end of a touch be stopped.
+export function Swipe() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const seen = useRef([]);
+  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
+  return (
+    <>
+      <button id="swap" onClick={next}>Swap</button>
+      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
+    </>
+  );
+}
