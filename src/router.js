@@ -40,7 +40,8 @@ const AT_ONCE = 4; // pages fetched ahead at a time, as in Next
 const STUCK = 5000; // ms before a page fetched ahead no longer holds up the next
 const LONGEST = 4000; // characters of what a request says is on screen, as servers refuse long headers
 const WHOLE = ['full', 'prefetch', 'navigation']; // kinds of prefetch that ask for all of a page
-const never = new Promise(() => {});
+// Waiting on this never ends. A real promise would keep every page that ever waited on it.
+const never = { then() {} };
 
 // ---- Pages -----------------------------------------------------------------
 
