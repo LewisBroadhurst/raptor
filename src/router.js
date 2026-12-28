@@ -576,6 +576,7 @@ export const RootLayoutBoundary = ({ children }) => children;
 
 const links = new WeakMap();
 const wanted = new Set(); // links in view whose page hasn't been asked for yet
+let pointed = null; // the link last pointed at or touched, if its page hasn't been asked for yet
 let coming = 0;
 const inView = typeof IntersectionObserver === 'function' && new IntersectionObserver((entries) => {
   for (const { target, isIntersecting } of entries) {
@@ -584,10 +585,15 @@ const inView = typeof IntersectionObserver === 'function' && new IntersectionObs
   fetchWanted();
 }, { rootMargin: '200px' });
 
-/** Fetches the pages of links in view, a few at a time, and none while the reader waits for a page. */
+/**
+ * Fetches the pages of links in view, a few at a time, and none while the reader waits for a page.
+ * The link pointed at goes first, whatever the reader waits for, and may be one more.
+ */
 function fetchWanted() {
-  for (const link of wanted) {
-    if (coming >= AT_ONCE || waiting || !page.isShown) return;
+  for (;;) {
+    const link = pointed ?? wanted.values().next().value;
+    if (!link || coming >= (pointed ? AT_ONCE + 1 : AT_ONCE) || (!pointed && (waiting || !page.isShown))) return;
+    pointed = null;
     wanted.delete(link);
     const next = () => { coming--; fetchWanted(); };
     coming++;
@@ -607,11 +613,16 @@ export const mountFormInstance = (element, href) => mountLinkInstance(element, h
 export function unmountPrefetchableInstance(element) {
   links.delete(element);
   wanted.delete(element);
+  if (pointed === element) pointed = null;
   if (inView) inView.unobserve(element);
 }
 export function unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; }
 export const setLinkForCurrentNavigation = (link) => startTransition(() => markLink(link));
-export const onNavigationIntent = (element) => links.has(element) && fetchAhead(...links.get(element));
+export function onNavigationIntent(element) {
+  if (!links.has(element)) return;
+  pointed = element;
+  fetchWanted();
+}
 export function onLinkVisibilityChanged() {}
 export function pingVisibleLinks() {}
 
