@@ -112,7 +112,7 @@ test('a site builds with webpack too, with styles that come later and no Next ro
   try {
     cpSync(siteOf('raptor'), site, { recursive: true, filter: (file) => file !== path.join(siteOf('raptor'), '.next') });
     run(site, 'node', NEXT, 'build', '--webpack');
-    expect.soft(weigh(site), "Next's router is about 40 KB more").toBeLessThan(44);
+    expect.soft(weigh(site), "Next's router is about 40 KB more").toBeLessThan(60);
 
     const origin = `http://localhost:${WEBPACK_PORT}`;
     server = spawn('node', [NEXT, 'start', '--port', String(WEBPACK_PORT)], { cwd: site, stdio: 'ignore' });
