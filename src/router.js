@@ -551,6 +551,12 @@ export function LoadingBoundaryProvider({ loading, children }) {
   return parent === null ? children : jsx(LayoutRouterContext.Provider, { value: { ...parent, parentLoadingData: loading }, children });
 }
 
+// The parts of a page that Next's server tells apart by name. They only draw what is in them.
+export const MetadataBoundary = ({ children }) => children;
+export const ViewportBoundary = ({ children }) => children;
+export const OutletBoundary = ({ children }) => children;
+export const RootLayoutBoundary = ({ children }) => children;
+
 // ---- Links -----------------------------------------------------------------
 
 const links = new WeakMap();
