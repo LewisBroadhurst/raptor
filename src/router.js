@@ -10,7 +10,7 @@
 // router (links, navigator, layout-router, sequential-call-server) is exported here.
 // Another root layout is loaded as a new document, as in Next.
 // Not here yet: Cache Components.
-import React from 'react';
+import { Component, Fragment, Suspense, startTransition, use, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot, hydrateRoot } from 'react-dom/client';
@@ -31,7 +31,6 @@ import { removeBasePath } from './remove-base-path';
 import { hexHash } from '../shared/lib/hash';
 import { markedSearch } from 'raptor-mark';
 
-const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const { LayoutRouterContext, TemplateContext } = Contexts;
 export const IDLE_LINK_STATUS = { pending: false };
 export const PENDING_LINK_STATUS = { pending: true };
@@ -439,7 +438,7 @@ function Router({ first, globalError }) {
     parentRenderTree: tree, parentTree: tree.tree, parentSegmentPath: null, parentParams: {}, parentLoadingData: null,
     url: href, isActive: true, page,
   }), [tree, page]);
-  React.useEffect(watchHistory, []);
+  useEffect(watchHistory, []);
   const provide = (context, value, children) => jsx(context.Provider, { value, children });
   const content = jsxs(RedirectBoundary, {
     page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(Announcer, { tree })],
@@ -458,7 +457,7 @@ function Router({ first, globalError }) {
 function Announcer({ tree }) {
   const said = useRef(null);
   const last = useRef();
-  React.useEffect(() => {
+  useEffect(() => {
     const place = document.createElement('next-route-announcer');
     place.style.cssText = 'position:absolute';
     const text = said.current = Object.assign(document.createElement('div'), { ariaLive: 'assertive', id: '__next-route-announcer__', role: 'alert' });
@@ -468,7 +467,7 @@ function Announcer({ tree }) {
     document.body.append(place);
     return () => place.remove();
   }, []);
-  React.useEffect(() => {
+  useEffect(() => {
     const header = document.querySelector('h1');
     const title = document.title || header?.innerText || header?.textContent || '';
     // A screen reader says the first page's title by itself.
@@ -479,7 +478,7 @@ function Announcer({ tree }) {
 }
 
 /** Draws nothing from a redirect until another page is here: drawn again before that, it would only redirect again. */
-class RedirectBoundary extends React.Component {
+class RedirectBoundary extends Component {
   state = { to: null, page: null };
   static getDerivedStateFromError(error) {
     if (!isRedirectError(error)) throw error;
@@ -489,7 +488,7 @@ class RedirectBoundary extends React.Component {
   render() { return this.state.to ? jsx(Redirect, this.state.to) : this.props.children; }
 }
 function Redirect({ href, type }) {
-  React.useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
+  useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
   return null;
 }
 
