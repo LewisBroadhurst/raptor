@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 
 const TESTED = ['16.5.0', '16.5.1', '16.5.2', '16.5.3'];
 // The same in every version above: the files of Next that Raptor stands in for.
-const KNOWN = '9bd61eafb1636485';
+const KNOWN = '6ffecf299c7d9786';
 const flag = (name) => process.argv.includes(`--${name}`);
 const fail = (text) => { console.error(text); process.exit(1); };
 
@@ -27,7 +27,7 @@ try {
   fail("Next isn't installed here. Run this in your site's folder, after installing its packages.");
 }
 const manifest = path.join(next, 'package.json');
-const { imports: _, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
+const { imports: before = {}, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
 const restore = flag('restore');
 
 const compiled = path.join(next, 'dist/compiled');
@@ -59,7 +59,6 @@ const PACKED = [
   'client/components/error-boundary',
   'client/components/http-access-fallback/error-boundary',
   'client/components/navigation',
-  'client/components/redirect-boundary',
   'client/components/render-from-template-context',
   'client/react-client-callbacks/on-recoverable-error',
   'lib/framework/boundary-components',
@@ -100,6 +99,14 @@ if (!restore && !TESTED.includes(pkg.version)) {
   console.log(fingerprint() === KNOWN
     ? `Raptor hasn't been tested with Next ${pkg.version}, but the files it replaces are the same as in ${TESTED.at(-1)}.`
     : `Next ${pkg.version} changed files that Raptor replaces, and this Raptor hasn't been tested with it. Check your site before you put it live.`);
+}
+
+// An older Raptor may have replaced files that this one leaves alone.
+for (const name of Object.keys(before)) {
+  const file = path.join(next, 'dist', name.replace('#raptor/', ''));
+  if ([...ROUTER, ...PACKED].includes(name.replace(/^#raptor\/(esm\/)?/, '')) || !existsSync(kept(`${file}.js`))) continue;
+  if (!isNexts(`${file}.js`)) put(`${file}.js`, readFileSync(kept(`${file}.js`)));
+  for (const end of ['next', 'raptor']) rmSync(`${file}.${end}.js`, { force: true });
 }
 
 const library = {

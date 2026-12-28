@@ -22,6 +22,16 @@ test('--restore puts Next back, also after two installs', () => {
     const once = readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8');
     run(site, 'node', RAPTOR);
     expect(readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8') === once, 'a second install makes the same file').toBe(true);
+    // An older Raptor replaced this one too.
+    const other = path.join(next, 'dist/client/components/redirect-boundary');
+    const manifest = path.join(next, 'package.json');
+    const { imports, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
+    writeFileSync(manifest, JSON.stringify({ ...pkg, imports: { ...imports, '#raptor/client/components/redirect-boundary': {} } }));
+    cpSync(`${other}.js`, `${other}.next.js`);
+    writeFileSync(`${other}.js`, "module.exports = require('#raptor/client/components/redirect-boundary');");
+    writeFileSync(`${other}.raptor.js`, '');
+    run(site, 'node', RAPTOR);
+    expect(readFileSync(`${other}.js`, 'utf8')).not.toContain('raptor');
     run(site, 'node', RAPTOR, '--restore');
     const hash = (file) => createHash('sha1').update(path.basename(file) === 'package.json' ? JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))) : readFileSync(file)).digest('hex');
     const changed = filesIn(original).filter((file) => hash(file) !== hash(path.join(next, path.relative(original, file))));
@@ -59,8 +69,8 @@ test('takes a newer Next put over the old one', () => {
     writeFileSync(path.join(site, 'package.json'), '{}');
     cpSync(path.join(siteOf('react'), 'node_modules/next'), next, { recursive: true });
     run(site, 'node', RAPTOR);
-    const file = path.join(next, 'dist/esm/client/components/redirect-boundary.js');
-    writeFileSync(file, `${readFileSync(file.replace('.js', '.next.js'), 'utf8')}\nexport const RedirectNew = 'from the newer Next';\n`);
+    const file = path.join(next, 'dist/esm/client/components/client-segment.js');
+    writeFileSync(file, `${readFileSync(file.replace('.js', '.next.js'), 'utf8')}\nexport const ClientSegmentNew = 'from the newer Next';\n`);
     run(site, 'node', RAPTOR);
     expect(readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8')).toContain('from the newer Next');
   } finally {
