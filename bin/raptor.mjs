@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 
 const TESTED = ['16.5.0', '16.5.1', '16.5.2', '16.5.3'];
 // The same in every version above: the files of Next that Raptor stands in for.
-const KNOWN = '9bd61eafb1636485';
+const KNOWN = '0dcf7e326fc3fc1d';
 const flag = (name) => process.argv.includes(`--${name}`);
 const fail = (text) => { console.error(text); process.exit(1); };
 
@@ -73,7 +73,7 @@ const READERS = ['turbopack', 'webpack'].map((bundler) => `compiled/react-server
 /** One hash for all of Next's own files, also when Raptor is in already. */
 function fingerprint() {
   const hash = createHash('sha256');
-  for (const file of [...[...ROUTER, ...PACKED].map((f) => `esm/${f}`), ...READERS, 'client/app-index']) {
+  for (const file of [...[...ROUTER, ...PACKED].map((f) => `esm/${f}`), ...READERS, 'client/app-index', 'client/app-next']) {
     const target = path.join(next, 'dist', `${file}.js`);
     const original = isNexts(target) ? target : kept(target);
     hash.update(`${file}\n`).update(existsSync(original) ? readFileSync(original) : 'missing');
@@ -223,6 +223,11 @@ export function loadReply() {
 const index = path.join(client, 'app-index.js');
 const indexText = keep(index);
 put(index, router ? `'use strict';\n${choose(`require('./raptor')[0]`, './app-index.next.js')}\n` : indexText);
+// Webpack starts here, where Next names its own router to have it in the first file. Without it,
+// webpack also adds the styles of code fetched later by itself, where it left them to that router.
+const start = path.join(client, 'app-next.js');
+const startText = keep(start);
+put(start, router ? `// Changed by raptor.\n${startText.replace("require('next/dist/client/components/app-router');", '')}` : startText);
 // Next ships its client twice, as CommonJS and as ES modules, and uses both.
 // The package's import map gives the browser Raptor and the server the original.
 for (const [i, file] of [...ROUTER, ...PACKED].entries()) {
@@ -249,7 +254,7 @@ if (restore) {
   const replaced = [
     ...Object.keys(LIBRARY).map((file) => `compiled/${file}`),
     ...['turbopack', 'webpack'].map((bundler) => `compiled/react-server-dom-${bundler}/client.browser.js`),
-    'client/app-index.js',
+    'client/app-index.js', 'client/app-next.js',
     ...[...ROUTER, ...PACKED].flatMap((file) => [`${file}.js`, `esm/${file}.js`]),
   ].map((file) => kept(path.join(dist, file)));
   const added = [
