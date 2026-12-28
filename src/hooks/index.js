@@ -544,24 +544,6 @@ export function useDebugValue(value, formatter) {
 	}
 }
 
-/**
- * @param {(error: unknown, errorInfo: import('preact').ErrorInfo) => void} cb
- * @returns {[unknown, () => void]}
- */
-export function useErrorBoundary(cb) {
-	/** @type {import('./internal').ErrorBoundaryHookState} */
-	const state = getHookState(10);
-	const errState = useState();
-	state._value = cb;
-	if (!currentComponent.componentDidCatch) {
-		currentComponent.componentDidCatch = (err, errorInfo) => {
-			if (state._value) state._value(err, errorInfo);
-			errState[1](err);
-		};
-	}
-	return [errState[0], () => errState[1]()];
-}
-
 let rootId = 0;
 
 /** The component drew its transition's state: one less to wait for. */

@@ -11,7 +11,27 @@ import {
 	options,
 	render
 } from 'preact';
-import * as hooks from 'preact/hooks';
+import {
+	afterNextFrame,
+	fail,
+	finish,
+	LATE_TIMEOUT,
+	self,
+	transition,
+	useCallback,
+	useContext,
+	useDebugValue,
+	useEffect,
+	useId,
+	useImperativeHandle,
+	useInsertionEffect,
+	useLayoutEffect,
+	useMemo,
+	useReducer,
+	useRef,
+	useState,
+	waitForLate
+} from 'preact/hooks';
 import { createVNode } from './core/create-element';
 import {
 	ALL,
@@ -30,24 +50,6 @@ import { createPortal } from './compat/portals';
 import { PureComponent } from './compat/PureComponent';
 import { use, useSyncExternalStore } from './compat/render';
 import { lazy, Suspense } from './compat/suspense';
-
-const {
-	fail,
-	self,
-	transition,
-	useCallback,
-	useContext,
-	useDebugValue,
-	useEffect,
-	useId,
-	useImperativeHandle,
-	useInsertionEffect,
-	useLayoutEffect,
-	useMemo,
-	useReducer,
-	useRef,
-	useState
-} = hooks;
 
 const version = '19.3.0';
 const isValidElement = x => !!x && x.$$typeof === ELEMENT;
@@ -77,8 +79,8 @@ function startTransition(fn, onError = reportError, late) {
 	const previous = transition.current;
 	const t = (transition.current = { n: 1, done: [], late });
 	const end = () => {
-		if (result && result.then) hooks.waitForLate(t);
-		hooks.finish(t);
+		if (result && result.then) waitForLate(t);
+		finish(t);
 	};
 	let result;
 	try {
@@ -146,10 +148,10 @@ function useDeferredValue(value, initial) {
 		// After what is new is on screen. By then it may be newer still.
 		if (live && !next.due) {
 			next.due = true;
-			hooks.afterNextFrame(() => {
+			afterNextFrame(() => {
 				next.due = false;
 				next.swap();
-			}, hooks.LATE_TIMEOUT);
+			}, LATE_TIMEOUT);
 		}
 		return () => (live = false);
 	}, [value, shown]);
