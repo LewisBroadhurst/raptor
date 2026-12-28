@@ -106,8 +106,13 @@ const TRIES = {
  'the rest of a page while the browser is never idle': ['/a', async (p) => { await p.addInitScript(() => { window.requestIdleCallback = (f, o) => (o?.timeout ? setTimeout(() => f({ didTimeout: true, timeRemaining: () => 0 }), o.timeout) : 0); }); await p.goto(new URL('/cards', p.url()).href); await p.waitForFunction(() => document.querySelectorAll('.ready').length === 600); return 'attached'; }],
  'a long list needs one idle moment, not one for every few rows': ['/a', async (p) => { await p.addInitScript(() => { window.__asked = 0; window.requestIdleCallback = (f) => { window.__asked++; return setTimeout(() => f({ didTimeout: false, timeRemaining: () => 1e4 })); }; }); await p.goto(new URL('/cards', p.url()).href); await p.waitForFunction(() => document.querySelectorAll('.ready').length === 600); return `once at most: ${await p.evaluate(() => window.__asked < 2 || window.__asked)}`; }],
  'React.Children': ['/libs', async (p) => { await p.waitForSelector('#kids:not(:empty)'); return p.textContent('#kids'); }],
+ 'the server draws a layout once, for all pages under it': ['/a', async (p) => { await p.context().addCookies([{ name: 'who', value: `${Math.random()}`, url: p.url() }]); await p.goto(new URL('/acct/1', p.url()).href); await p.waitForTimeout(1000); for (const i of [2, 3, 1]) { await p.click(`#acct-${i}`); await p.waitForSelector(`h1:text("Account ${i}")`); } return (await p.request.get(new URL('/acct/draws', p.url()).href)).text(); }],
+ // What was fetched ahead leaves out a layout that is on screen no more.
+ 'a page fetched ahead from under its layout, opened from elsewhere': ['/a', async (p) => { const o = []; for (const kind of ['auto', 'full']) { await p.goto(new URL('/acct/1', p.url()).href); await p.waitForTimeout(500); await p.evaluate((kind) => window.next.router.prefetch('/acct/2', { kind }), kind); await p.waitForTimeout(1000); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); await p.evaluate(() => window.next.router.push('/acct/2')); await p.waitForSelector('h1:text("Account 2")'); o.push(await p.locator('#drawn').count(), await p.locator('h1').count()); } return o.join(' '); }],
+ 'refresh and a server action draw the layout again': ['/acct/1', async (p) => { const o = []; for (const button of ['#acct-refresh', '#acct-save']) { await p.click('#acct-2'); await p.waitForSelector('h1:text("Account 2")'); const was = await p.textContent('#drawn'); await p.click(button); await p.waitForFunction((was) => +document.querySelector('#drawn')?.textContent > +was, was); o.push(await p.textContent('h1')); await p.click('#acct-1'); await p.waitForSelector('h1:text("Account 1")'); } return o.join(' '); }],
  'a list drawn into a library\'s own document': ['/libs', async (p) => { for (let i = 0; i < 5; i++) { await p.click('#order'); await p.waitForTimeout(100); } return p.textContent('#orders'); }],
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
+ 'rows that measure themselves before they move': ['/libs', async (p) => { const o = []; for (let i = 0; i < 6; i++) { await p.click('#reorder'); await p.waitForTimeout(100); o.push(await p.locator('#rows').evaluate((x) => `${x.seen.toSorted()} > ${x.innerText.replace(/\s/g, '')}`)); } return o.join('\n'); }],
  'a long list that changes as it is attached': ['/a', async (p) => { await p.addInitScript(() => { const all = Object.getPrototypeOf(new Set().values()), next = all.next; window.__steps = 0; all.next = function () { window.__steps++; return next.call(this); }; }); await p.goto(new URL('/cards', p.url()).href); await p.waitForFunction(() => document.querySelectorAll('.ready').length === 600); return `each card looks at few others: ${await p.evaluate(() => window.__steps < 300 * 40 || window.__steps)}`; }],
 'a press beside a long list that is half attached': ['/a', async (p) => { await p.addInitScript(() => { const { port1, port2 } = new MessageChannel(); port1.onmessage = async () => { if (!window.__on || !window.__drawn) return port2.postMessage(0); const was = window.__drawn; const b = document.querySelector('#press'); b.click(); for (let i = 0; i < 9; i++) await 0; window.__press = `${b.textContent}, rows drawn first: ${window.__drawn - was}`; }; port2.postMessage(0); }); await p.goto(new URL('/rows', p.url()).href); await p.waitForFunction(() => window.__press && window.__drawn >= 5000); await p.waitForTimeout(300); await p.click('li >> nth=4000'); return `${await p.evaluate(() => `${window.__press}, effects before refs: ${window.__early ?? 0}`)}, ${await p.textContent('li >> nth=4000')}`; }],
  'a long list whose keys change': ['/libs', async (p) => { for (let i = 0; i < 2; i++) { await p.click('#relist'); await p.waitForTimeout(100); } return p.textContent('#relisted'); }],
@@ -190,6 +195,111 @@ TRIES['HTML before the data it shows'] = ['/a', async (p) => {
   return o.join(' | ');
 }];
 
+// Once an action or a refresh has changed what pages show, one kept from before must not come back. A mark says when it was drawn.
+const drawn = (p, id) => p.evaluate((x) => document.getElementById(x)?.dataset.drawn, id);
+const redraw = async (p, press, id = 'page') => { const was = await drawn(p, id); await p.click(press); await p.waitForFunction(([x, y]) => document.getElementById(x)?.dataset.drawn !== y, [id, was]); };
+const heading = (p, text) => p.waitForSelector(`h1:text-is("${text}")`);
+const asked = (p) => { const all = []; p.on('request', (r) => { const h = r.headers(); if (r.isNavigationRequest() || (h.rsc && !h['next-router-prefetch'] && !h['next-router-segment-prefetch'])) all.push(new URL(r.url()).pathname); }); return all; };
+for (const kind of ['set-all', 'all', 'path', 'page', 'update', 'server', 'set', 'delete', 'refresh']) TRIES[`Back after a change: ${kind}`] = ['/left/1', async (p) => {
+  const o = [];
+  await p.click('#left-count');
+  const was = await drawn(p, 'page');
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  await p.click('#right-count');
+  await redraw(p, `#do-${kind}`);
+  o.push(await texts(p, '#right-count'));
+  await p.goBack();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page', '#left-count'), await drawn(p, 'page') !== was);
+  await p.click('#left-2');
+  await heading(p, 'Left 2');
+  o.push(await texts(p, '#left', '#page'));
+  await p.goBack();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page'));
+  return o.join(' | ');
+}];
+for (const kind of ['nothing', 'tag']) TRIES[`Back asks for nothing when nothing has changed: ${kind}`] = ['/left/1', async (p) => {
+  await p.evaluate(() => scrollTo(0, 2700));
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  await p.click(`#do-${kind}`);
+  await p.waitForSelector(`body[data-done=${kind}]`);
+  await p.waitForTimeout(300);
+  const all = asked(p);
+  await p.goBack();
+  await heading(p, 'Left 1');
+  const o = [await p.evaluate(() => scrollY > 1500)];
+  await p.goForward();
+  await heading(p, 'Right 1');
+  await p.waitForTimeout(300);
+  return `${o} ${all.length} asked for`;
+}];
+TRIES['Back after a change asks once, and shows the page before until the answer is here'] = ['/left/1', async (p) => {
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  await redraw(p, '#do-set-all');
+  const all = asked(p);
+  let release;
+  const released = new Promise((done) => { release = done; });
+  await p.route(/\/left\/1/, async (r) => { await released; await r.continue(); });
+  const request = p.waitForRequest(/\/left\/1/);
+  await p.goBack({ waitUntil: 'commit' });
+  await request;
+  await p.waitForTimeout(300);
+  const o = [new URL(p.url()).pathname, await texts(p, 'h1', '#right')];
+  release();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page'));
+  await p.goForward();
+  await heading(p, 'Right 1');
+  await p.goBack();
+  await heading(p, 'Left 1');
+  await p.waitForTimeout(300);
+  return [...o, all.filter((x) => x === '/left/1').length, all.includes('/right/1')].join(' | ');
+}];
+TRIES['a link right after a change'] = ['/right/1', async (p) => {
+  await p.route(/\/right\/1/, async (r) => { if (r.request().method() === 'POST') await r.continue(); }); // The page on screen is not drawn again in time.
+  // React has the page drawn again in the action's answer. Raptor asks for it then, and the action is over once that is here.
+  const again = p.waitForRequest((r) => r.method() === 'GET' && r.headers().rsc && !r.headers()['next-router-prefetch'] && new URL(r.url()).pathname === '/right/1');
+  await p.click('#do-set-all');
+  await Promise.race([again, p.waitForSelector('body[data-done=set-all]')]);
+  await p.waitForTimeout(300);
+  await p.click('#right-count');
+  await p.click('#right-2');
+  await heading(p, 'Right 2');
+  return texts(p, '#right', '#page', '#right-count');
+}];
+TRIES['parallel routes after a change'] = ['/sides', async (p) => {
+  await p.click('#sides-in');
+  await heading(p, 'Sides in');
+  await redraw(p, '#do-set-all');
+  const o = [await texts(p, '#page', '#side')];
+  await p.goBack();
+  await heading(p, 'Sides');
+  o.push(await texts(p, '#page', '#side'));
+  await redraw(p, '#do-refresh');
+  await p.goForward();
+  await heading(p, 'Sides in');
+  o.push(await texts(p, '#page', '#side'));
+  return o.join(' | ');
+}];
+TRIES['a photo over a list after a change'] = ['/pics', async (p) => {
+  const look = async () => `${await p.locator('h1').allTextContents()} ${await texts(p, '#page')} ${await p.locator('#in-pic').allTextContents()}`;
+  await p.click('#pic');
+  await p.waitForSelector('#in-pic');
+  await redraw(p, '#do-set-all');
+  const o = [await look()];
+  await p.goBack();
+  await p.waitForSelector('#in-pic', { state: 'detached' });
+  o.push(await look());
+  await redraw(p, '#do-refresh');
+  await p.goForward();
+  await p.waitForFunction(() => location.pathname === '/pics/1' && (document.querySelector('#in-pic') || document.querySelector('h1').textContent === 'Pic'));
+  o.push(await look());
+  return o.join(' | ');
+}];
 // Code and data that come late to something with no Suspense above it: the page stays, and shows it once it is here.
 const gate = async (p, name, how = 'open') => { await p.waitForFunction((x) => window.__gates?.[x], name); await p.evaluate(([x, y]) => window.__gates[x][y](), [name, how]); await p.waitForTimeout(200); };
 const shown = async (p) => `${await p.locator('h1').innerText()}: ${(await p.locator('main').innerText()).replace(/\s+/g, ' ')}`;
@@ -233,3 +343,27 @@ for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries
     expect(raptor.errors.length, `errors in Raptor: ${raptor.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
   });
 }
+
+// Only Raptor: Safari can hold back the start of a page until the rest is here, and React then shows no loading screen.
+// So here it always is held back, and late until we ask for it. None of this depends on how fast anything is.
+test('loading screen of a page fetched ahead from under its layout, opened from elsewhere', async ({ page }) => {
+  page.setDefaultTimeout(8000);
+  const id = `acct-${Math.random()}`;
+  const to = `/acct/2?id=${id}`;
+  await page.goto(`${ORIGINS[KINDS.indexOf('raptor')]}/acct/1`);
+  await page.waitForFunction(() => window.next?.router);
+  const asked = page.waitForRequest((request) => request.url().includes(id) && !!request.headers()['next-router-prefetch']);
+  await page.evaluate((to) => window.next.router.prefetch(to), to);
+  const ahead = await asked;
+  expect(ahead.headers()['next-router-state-tree'], 'it leaves the layout out').toContain('acct');
+  await (await ahead.response()).finished();
+  await page.click('#to-a');
+  await page.waitForSelector('h1:text("A")');
+  await page.route((url) => url.href.includes(id), async (route) => (route.request().headers()['next-router-prefetch'] ? route.continue() : route.fulfill({ response: await route.fetch() })));
+  await page.evaluate((to) => window.next.router.push(to), to);
+  await page.waitForSelector('#acct-loading');
+  expect(await page.locator('#drawn').count(), 'in its layout').toBe(1);
+  await late(page, id);
+  await page.waitForSelector('h1:text("Account 2")');
+  expect(await page.locator('#drawn, #acct-loading, h1').count()).toBe(2);
+});

@@ -38,6 +38,7 @@ const HAS_LOADING = 4; // Next's PrefetchHint for a segment with a loading.js
 const PATIENCE = 100; // ms a page may take before its loading.js is asked for by itself
 const AT_ONCE = 4; // pages fetched ahead at a time, as in Next
 const STUCK = 5000; // ms before a page fetched ahead no longer holds up the next
+const LONGEST = 4000; // characters of what a request says is on screen, as servers refuse long headers
 const WHOLE = ['full', 'prefetch', 'navigation']; // kinds of prefetch that ask for all of a page
 // Waiting on this never ends. A real promise would keep every page that ever waited on it.
 const never = { then() {} };
@@ -55,6 +56,7 @@ let ids = 0;
 const started = Date.now().toString(36);
 const visited = new Map(); // history entry -> page, so Back needs no request
 const fetched = new Map(); // address -> { answer, until }
+const drawn = new Map(); // address or folder -> whether the server draws its pages when asked
 
 const isPage = (segment) => typeof segment === 'string' && segment.startsWith('__PAGE__');
 const keyOf = (segment) => (typeof segment === 'string' ? (isPage(segment) ? '__PAGE__' : segment) : segment.slice(0, 3).join('|'));
@@ -64,7 +66,8 @@ function read(wire, search) {
   const segment = typeof wire.s === 'string' ? wire.s : [wire.s.n, wire.s.k ?? '', wire.s.t, wire.s.s];
   const slots = {};
   for (const [name, child] of wire.c ?? []) slots[name] = read(child, search);
-  return Object.assign(node(segment, wire.d, slots, search), { hints: wire.h });
+  // What the server leaves out, as it's on screen, has null for its content.
+  return Object.assign(node(segment, wire.d?.r === null ? null : wire.d, slots, search), { hints: wire.h });
 }
 
 function node(segment, data, slots, search) {
@@ -74,8 +77,11 @@ function node(segment, data, slots, search) {
   return { segment, data, slots, tree };
 }
 
-/** The new page, with the layouts it shares with the old one left as they are. */
-function merge(old, next, search) {
+/**
+ * The new page, with the layouts it shares with the old one left as they are, unless those are out of date.
+ * A slot the server has nothing for keeps what it shows, and `at`, the address that came from.
+ */
+function merge(old, next, search, at) {
   if (!old?.data || keyOf(old.segment) !== keyOf(next.segment) || isPage(next.segment)) {
     next.isNew = true;
     return next;
@@ -84,13 +90,38 @@ function merge(old, next, search) {
   let changed = false;
   for (const name in next.slots) {
     const [was, now] = [old.slots[name], next.slots[name]];
-    slots[name] = was && now.segment === '__DEFAULT__' ? was : merge(was, now, search);
+    slots[name] = at && was && now.segment === '__DEFAULT__' ? { at, ...was } : merge(was, now, search, at);
     if (!was || keyOf(was.segment) !== keyOf(slots[name].segment)) changed = true;
   }
-  const merged = node(old.segment, old.data, slots, search);
+  const merged = node(old.segment, page.isStale ? next.data : old.data, slots, search);
   merged.isChanged = changed;
   return merged;
 }
+
+/** The layouts a page has, as Next's server reads them to leave them out. Not its pages, so those always come. */
+function layoutsOf({ segment, data, slots }) {
+  const names = Object.keys(slots);
+  if (!data || !names.length) return;
+  return [typeof segment === 'string' ? segment : [...segment.slice(0, 3), null], Object.fromEntries(names.map((name) => [name, layoutsOf(slots[name])]))];
+}
+
+/** Whether what an answer leaves out is in this page. It was asked for from another one if not. */
+const fits = (answer, tree = page.tree) => !answer?.without || hasAll(answer.without, read(answer.root.t.t), tree);
+const hasAll = (without, next, old) => !without || !!next.data || keyOf(without[0]) !== keyOf(next.segment)
+  || (!!old?.data && keyOf(old.segment) === keyOf(next.segment)
+    && Object.keys(next.slots).every((name) => hasAll(without[1][name], next.slots[name], old.slots[name])));
+
+/** Asks for the slots a page kept from the pages before it, such as the list under a photo, when it is asked for again. */
+const refill = (old, next, path = []) => Promise.all(Object.keys(next.slots).map(async (name) => {
+  const was = old?.slots[name];
+  const to = [...path, name];
+  if (!was?.at || next.slots[name].segment !== '__DEFAULT__') return refill(was, next.slots[name], to);
+  const answer = await load(new URL(was.at, location.href));
+  if (answer && !answer.fixed) fetched.delete(answer.at);
+  const now = answer && to.reduce((node, slot) => node?.slots[slot], read(answer.root.t.t, answer.root.q));
+  next.slots[name] = { ...(now ?? was), at: was.at };
+  next.tree[1][name] = next.slots[name].tree;
+}));
 
 /**
  * Lets the page show before what is under a new `loading.js` is here.
@@ -157,16 +188,32 @@ export async function callServer(id, args) {
   return result;
 }
 
-/** A page's data, or null when only the browser itself can open the address. */
-async function request(url, priority, from, isPrefetch) {
+const folderOf = (url) => url.pathname.replace(/[^/]*\/?$/, '*');
+function learn(url, isDrawn) {
+  const folder = folderOf(url);
+  remember(drawn, folder, isDrawn && drawn.get(folder) !== false, 1000);
+  remember(drawn, url.pathname, isDrawn, 1000);
+}
+
+/**
+ * A page's data, or null when only the browser itself can open the address.
+ * The server is told what is on screen in `tree`, and leaves those layouts out of a page it draws.
+ * One that may be built already is asked for without, to have a single address for a CDN to keep.
+ */
+async function request(url, priority, from, isPrefetch, tree) {
   const to = new URL(url);
   to.hash = '';
   const headers = { rsc: '1' };
   if (isPrefetch) headers['next-router-prefetch'] = '1';
   if (from) headers['next-url'] = from;
+  const without = tree && !page.isStale && (drawn.get(url.pathname) ?? drawn.get(folderOf(url))) ? layoutsOf(tree) : undefined;
+  const state = without && encodeURIComponent(JSON.stringify(without));
+  if (state?.length < LONGEST) headers['next-router-state-tree'] = state;
   to.search = await markedSearch(to.search, headers, hexHash);
   const response = await fetch(to, { headers, credentials: 'same-origin', priority });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
+  const fixed = response.headers.has('x-nextjs-prerender');
+  learn(url, !fixed);
   // What is fetched ahead is on the line until its end, which comes after the start of the page can be read.
   const done = priority && response.clone().body.pipeTo(new WritableStream()).catch(() => {});
   const root = await decode(response.body);
@@ -177,24 +224,24 @@ async function request(url, priority, from, isPrefetch) {
     at.searchParams.delete('_rsc');
     href = at.pathname + at.search;
   }
-  return { root, href, done, fixed: response.headers.has('x-nextjs-prerender') };
+  return { root, href, done, fixed, without };
 }
 
 /** `from` is the page on screen, for a route that shows over it, such as a photo in a dialog. */
-function load(url, priority, from) {
-  const plain = loadAs(url.pathname + url.search, url, priority);
-  return from ? plain.then((answer) => (answer?.root.i ? loadAs(`${url.pathname + url.search} ${from}`, url, priority, from) : answer)) : plain;
+function load(url, priority, from, tree) {
+  const plain = loadAs(url.pathname + url.search, url, priority, null, tree);
+  return from ? plain.then((answer) => (answer?.root.i ? loadAs(`${url.pathname + url.search} ${from}`, url, priority, from, tree) : answer)) : plain;
 }
 
-function loadAs(at, url, priority, from) {
-  const hit = getFetched(at);
-  if (hit) return hit.answer;
+const loadAs = (at, url, priority, from, tree) => reuse(getFetched(at), () => {
   const early = getFetched(`${at}#`);
   if (early?.fixed) return early.answer;
-  const whole = request(url, priority, from);
+  const whole = request(url, priority, from, false, tree);
   // Still on its way, what was fetched ahead may be the whole page, and here first.
   return keep(at, early ? Promise.race([whole, early.answer.then((answer) => (answer?.fixed ? answer : whole))]) : whole, 30_000);
-}
+});
+
+const reuse = (hit, ask) => (hit ? hit.answer.then((answer) => (fits(answer) ? answer : ask())) : ask());
 
 /**
  * What Next gives ahead of a click: all of a page that is built already, and of one the
@@ -202,7 +249,7 @@ function loadAs(at, url, priority, from) {
  */
 function loadAhead(url, from) {
   const at = url.pathname + url.search;
-  const as = (key, over) => (getFetched(key) ?? getFetched(`${key}#`))?.answer ?? keep(`${key}#`, request(url, 'low', over, true), 300_000);
+  const as = (key, over) => reuse(getFetched(key) ?? getFetched(`${key}#`), () => keep(`${key}#`, request(url, 'low', over, true, page.tree), 300_000));
   const plain = as(at);
   return plain.then((answer) => (from && answer?.root.i ? as(`${at} ${from}`, from) : answer));
 }
@@ -231,13 +278,13 @@ function markLink(link) {
 }
 
 /** Whether a page shows over the one it was opened from: its folder starts (.) or (..). */
-const isOver = ({ segment, slots }) => /"\(\.{1,3}\)/.test(JSON.stringify([segment])) || Object.values(slots).some(isOver);
+const isOver = ({ segment, slots }) => /"([cd]i)?\(\.{1,3}\)/.test(JSON.stringify([segment])) || Object.values(slots).some(isOver);
 const under = () => page.under ?? removeBasePath(location.pathname);
 
 const hrefOf = (url) => url.pathname + url.search + url.hash;
 
-/** Loads an address and shows it once it and its code are here. */
-function open(url, { write, scroll = false, link = null, fresh = false, from, id = page.id }) {
+/** Loads an address and shows it once it and its code are here. `kept` is the page as it was, if it was here before. */
+function open(url, { write, scroll = false, link = null, fresh = false, kept, from = kept?.under, id = page.id }) {
   const mine = ++turn;
   const before = page;
   let full;
@@ -252,8 +299,8 @@ function open(url, { write, scroll = false, link = null, fresh = false, from, id
     };
     return page;
   };
-  const loading = load(url, undefined, from);
-  const next = loading.then((answer) => {
+  const loading = load(url, undefined, from, fresh ? null : page.tree);
+  const next = loading.then(async (answer) => {
     if (mine !== turn) return never;
     waiting = false;
     if (!answer) {
@@ -265,9 +312,11 @@ function open(url, { write, scroll = false, link = null, fresh = false, from, id
     if (!fixed) fetched.delete(answer.at);
     let tree = read(root.t.t, root.q);
     const over = from && isOver(tree);
-    if (!fresh || over) {
-      tree = merge(page.tree, tree, root.q);
-      if (!fixed && !fresh) showLoading(tree);
+    if (kept) await refill(kept.tree, tree);
+    if (mine !== turn) return never;
+    if (!fresh) {
+      tree = merge(page.tree, tree, root.q, !kept && page.href);
+      if (!fixed) showLoading(tree);
     }
     return (full = turnTo(tree, answer, over ? { scroll: false, under: from } : null));
   });
@@ -288,9 +337,11 @@ function open(url, { write, scroll = false, link = null, fresh = false, from, id
     await new Promise((done) => setTimeout(done, asked + PATIENCE - Date.now()));
     const isLate = () => mine === turn && !full?.isShown;
     if (!isLate() || (full && (await coming)?.fixed)) return;
-    const answer = await (getFetched(`${at}#`)?.answer ?? request(url, undefined, null, true).catch(() => null));
+    const ask = () => request(url, undefined, null, true, before.tree).catch(() => null);
+    let answer = await (getFetched(`${at}#`)?.answer ?? ask());
+    if (!fits(answer, before.tree)) answer = await ask();
     if (!isLate() || !answer || answer.fixed || answer.root.i) return;
-    const tree = merge(before.tree, read(answer.root.t.t, answer.root.q), answer.root.q);
+    const tree = merge(before.tree, read(answer.root.t.t, answer.root.q), answer.root.q, !kept && before.href);
     if (!isShell(tree)) return;
     if (full) id = full.id;
     const isShown = new Promise((onShow) => turnTo(tree, answer, { isShell: true, onShow, ...(full && { id }) }));
@@ -336,13 +387,14 @@ function announce(url, type) {
 
 export const refresh = () => {
   fetched.clear();
-  return open(new URL(location.href), { write: 'replace', fresh: true, from: page.under });
+  for (const kept of visited.values()) kept.isStale = true; // Back asks for them again.
+  return open(new URL(location.href), { write: 'replace', fresh: true, kept: page });
 };
 
 const fetchAhead = (href, options) => {
   const url = new URL(addBasePath(href), location.href);
   if (url.origin !== location.origin || navigator.connection?.saveData) return;
-  return WHOLE.includes(options?.kind) ? load(url, 'low', under()) : loadAhead(url, under());
+  return WHOLE.includes(options?.kind) ? load(url, 'low', under(), page.tree) : loadAhead(url, under());
 };
 
 export const router = {
@@ -361,7 +413,7 @@ function travel(state) {
   if (!state.__NA) return location.reload();
   announce(location.href, 'traverse');
   const kept = visited.get(state.__raptor);
-  if (!kept || kept.isShell) return open(new URL(location.href), { write: 'replace', id: state.__raptor ?? `${started}-${++ids}` });
+  if (!kept || kept.isShell || kept.isStale) return open(new URL(location.href), { write: 'replace', id: state.__raptor ?? `${started}-${++ids}`, kept });
   turn++;
   waiting = false;
   page = { ...kept, href: hrefOf(location), write: null, scroll: false };
@@ -650,6 +702,7 @@ export async function hydrate(modules) {
   instrumentation = modules ?? [];
   const root = await inlineData();
   build = root.b;
+  learn(location, !root.S);
   if (window.next) window.next.router = router;
   page = {
     tree: read(root.t.t, root.q), head: root.t.h, id: `${started}-0`, href: hrefOf(location), write: 'first', scroll: false,

@@ -22,6 +22,7 @@ import { Fragment } from '../create-element';
 import options from '../options';
 import { assign, isOnly, removeNode, slice } from '../util';
 import { diffChildren } from './children';
+import { defer, watch } from './later';
 import { besideHtml, fromServer, isPart, needsCode, ToBody } from '../react-nodes';
 import { settleDrawn } from '../rehearse';
 import { setProperty } from './props';
@@ -183,6 +184,7 @@ export function diff(
 				c._bits |= COMPONENT_DIRTY;
 				c._renderCallbacks = [];
 				c._stateCallbacks = [];
+				if (c.getSnapshotBeforeUpdate) watch();
 			}
 
 			if (isClassComponent) {
@@ -697,7 +699,7 @@ function diffElementNodes(
 	if (!nodeType) {
 		// During hydration, we still have to split merged text from SSR'd HTML.
 		if (oldProps !== newProps && (!isHydrating || dom.data != newProps)) {
-			dom.data = newProps;
+			defer(dom, setText)(dom, newProps);
 		}
 	} else {
 		// Test tools and some libraries look for React's own mark on an element.
@@ -729,6 +731,7 @@ function diffElementNodes(
 			}
 		}
 
+		const set = defer(dom, setProperty);
 		for (i in oldProps) {
 			value = oldProps[i];
 			if (i == 'dangerouslySetInnerHTML') {
@@ -739,7 +742,7 @@ function diffElementNodes(
 				!(i == 'value' && 'defaultValue' in newProps) &&
 				!(i == 'checked' && 'defaultChecked' in newProps)
 			) {
-				setProperty(dom, i, NULL, value, namespace);
+				set(dom, i, NULL, value, namespace);
 			}
 		}
 
@@ -762,7 +765,7 @@ function diffElementNodes(
 					(typeof value == 'string' && value.includes('_pid'))) &&
 				oldProps[i] !== value
 			) {
-				setProperty(dom, i, value, oldProps[i], namespace);
+				set(dom, i, value, oldProps[i], namespace);
 			}
 		}
 
@@ -776,12 +779,12 @@ function diffElementNodes(
 					: !oldHtml ||
 						(newHtml.__html != oldHtml.__html && newHtml.__html != dom.innerHTML)
 			) {
-				dom.innerHTML = newHtml.__html;
+				defer(dom, assign)(dom, { innerHTML: newHtml.__html });
 			}
 
 			newVNode._children = [];
 		} else {
-			if (oldHtml) dom.textContent = '';
+			if (oldHtml) defer(dom, assign)(dom, { textContent: '' });
 
 			if (
 				nodeType == 'foreignObject' ||
@@ -846,30 +849,49 @@ function diffElementNodes(
 		}
 
 		// As above, don't diff props during hydration
-		if (!isHydrating || nodeType == 'textarea') {
-			i = 'value';
-			if (nodeType == 'progress' && inputValue == NULL) {
-				dom.removeAttribute(i);
-			} else if (
-				inputValue != UNDEFINED &&
-				// #2756 For the <progress>-element the initial value is 0,
-				// despite the attribute not being present. When the attribute
-				// is missing the progress bar is treated as indeterminate.
-				// To fix that we'll always update it when it is 0 for progress elements
-				(inputValue !== dom[i] || (nodeType == 'progress' && !inputValue))
-			) {
-				setProperty(dom, i, inputValue, oldProps[i], namespace);
-			}
-
-			i = 'checked';
-			if (checked != UNDEFINED && checked != dom[i]) {
-				setProperty(dom, i, checked, oldProps[i], namespace);
-			}
+		if (
+			(!isHydrating || nodeType == 'textarea') &&
+			(inputValue != UNDEFINED || checked != UNDEFINED || nodeType == 'progress')
+		) {
+			defer(dom, setControl, true)(
+				dom,
+				nodeType,
+				inputValue,
+				checked,
+				oldProps,
+				namespace
+			);
 		}
 	}
 
 	return dom;
 }
+
+/** Sets what the reader can change too: compared to the page, not to the last props. */
+function setControl(dom, nodeType, inputValue, checked, oldProps, namespace) {
+	let i = 'value';
+	if (nodeType == 'progress' && inputValue == NULL) {
+		dom.removeAttribute(i);
+	} else if (
+		inputValue != UNDEFINED &&
+		// #2756 For the <progress>-element the initial value is 0,
+		// despite the attribute not being present. When the attribute
+		// is missing the progress bar is treated as indeterminate.
+		// To fix that we'll always update it when it is 0 for progress elements
+		(inputValue !== dom[i] || (nodeType == 'progress' && !inputValue))
+	) {
+		setProperty(dom, i, inputValue, oldProps[i], namespace);
+	}
+
+	i = 'checked';
+	if (checked != UNDEFINED && checked != dom[i]) {
+		setProperty(dom, i, checked, oldProps[i], namespace);
+	}
+}
+
+const setText = (dom, text) => {
+	dom.data = text;
+};
 
 const call = (fn, args) => fn(...args);
 
@@ -1005,16 +1027,21 @@ export function unmount(vnode, parentVNode, skipRemove) {
 			(r = r._excess) &&
 			(end = rangeEnd(r, (nodes = [])))
 		) {
-			if (r == vnode._dom) nodes.some(removeNode);
-			removeNode(end);
-			removeNode(r);
+			if (r == vnode._dom) nodes.some(remove);
+			remove(end);
+			remove(r);
 		}
 
-		removeNode(vnode._dom);
+		remove(vnode._dom);
 	}
 
 	vnode._dom = vnode._component = vnode._parent = NULL;
 }
+
+/** Takes a node out of the page, once nothing has to measure it any more. */
+const remove = node => {
+	if (node) defer(node, removeNode)(node);
+};
 
 /** The `.render()` method for a PFC backing instance. */
 export function doRender(props, state, context) {

@@ -2,6 +2,7 @@ import options from './options';
 import { again } from './component';
 import { COMPONENT_DIRTY } from './constants';
 import { commitRoot } from './diff/index';
+import { begin } from './diff/later';
 
 // Attaching to the server's page happens in parts. An element that came from
 // the server's data is a safe place to stop: its extent on the page is known,
@@ -214,6 +215,7 @@ function attach(p, until) {
 	}
 	running = p;
 	deadline = until;
+	const end = begin(false);
 	try {
 		if (!p.steps) {
 			p.steps = [];
@@ -237,6 +239,8 @@ function attach(p, until) {
 		p.held.forEach(again);
 		freed();
 		throw e;
+	} finally {
+		end();
 	}
 	pause();
 	if (LOG_PARTS) log(p, p.steps.length ? 'pauses' : 'done', from);
