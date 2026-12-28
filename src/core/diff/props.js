@@ -110,6 +110,11 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 			const change = value ? 'addEventListener' : 'removeEventListener';
 			dom[change](name, proxy, useCapture);
 			if (name == 'change') dom[change]('input', proxy, useCapture);
+			// React tells `onInput` before `onChange`: that one goes last again.
+			if (name == 'input' && dom._listeners.onChange) {
+				dom.removeEventListener(name, eventProxies.onChange);
+				dom.addEventListener(name, eventProxies.onChange);
+			}
 		}
 	} else if (typeof value == 'function' && /^(form)?action$/i.test(name)) {
 		// Run on submit, by react.js. The server wrote its own address and name

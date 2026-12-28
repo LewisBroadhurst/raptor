@@ -744,7 +744,9 @@ function diffElementNodes(
 					typeof value == 'function' ||
 					// The server numbered its ids its own way.
 					(typeof value == 'string' && value.includes('_pid'))) &&
-				oldProps[i] !== value
+				oldProps[i] !== value &&
+				// Null is the same as nothing at all.
+				(oldProps[i] ?? value) != NULL
 			) {
 				set(dom, i, value, oldProps[i], namespace);
 			}
