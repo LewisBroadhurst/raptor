@@ -1,0 +1,1 @@
+import Link from 'next/link'; export default function P() { return <><h1>Many</h1>{Array.from({ length: 60 }, (_, i) => <p key={i} style={{ height: 100 }}><Link id={`many-${i}`} href={`/posts/${i}`}>{i}</Link></p>)}</>; }
