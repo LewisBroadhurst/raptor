@@ -146,6 +146,23 @@ TRIES['HTML before the data it shows'] = ['/a', async (p) => {
   return o.join(' | ');
 }];
 
+// Code and data that come late to something with no Suspense above it: the page stays, and shows it once it is here.
+const gate = async (p, name, how = 'open') => { await p.waitForFunction((x) => window.__gates?.[x], name); await p.evaluate(([x, y]) => window.__gates[x][y](), [name, how]); await p.waitForTimeout(200); };
+const shown = async (p) => `${await p.locator('h1').innerText()}: ${(await p.locator('main').innerText()).replace(/\s+/g, ' ')}`;
+for (const [way, names] of Object.entries({ late: ['late'], lazy: ['lazy'], data: ['data'], both: ['late', 'other'], gently: ['late'], deferred: ['late'] })) {
+  TRIES[`late with nothing above it: ${way}`] = ['/bare', async (p) => { const o = []; await p.click('#layout-count'); await p.fill('#field', 'typed'); await p.evaluate((x) => document.querySelector(x).click(), `#flip-${way}`); await p.waitForTimeout(200); o.push(await shown(p)); for (const name of names) await gate(p, name); await p.waitForSelector(`#${names.at(-1)}`); o.push(await shown(p), await p.evaluate(() => `${document.activeElement.id} ${document.activeElement.value}`), await p.textContent('#layout-count')); await p.click(`#flip-${way}`); await p.waitForTimeout(200); o.push(await shown(p), await p.evaluate(() => `${window.__log}`)); return o.join(' | '); }];
+}
+Object.assign(TRIES, {
+ 'late with nothing above it: taken away first': ['/bare', async (p) => { const o = []; for (const way of ['late', 'data']) { await p.click(`#flip-${way}`); await p.waitForTimeout(100); await p.click(`#flip-${way}`); await p.waitForTimeout(100); o.push(await shown(p)); await gate(p, way); o.push(await shown(p)); await p.click(`#flip-${way}`); await p.waitForTimeout(200); o.push(await shown(p)); } return o.join(' | '); }],
+ 'late with nothing above it: a row that was there': ['/bare', async (p) => { const o = []; await p.click('#flip-new'); await p.click('#row-b'); await p.click('#flip-row'); await p.waitForTimeout(200); o.push(await shown(p)); await p.click('#flip-turn'); await gate(p, 'row'); await p.waitForSelector('#row-b:text("new")'); o.push(await shown(p)); await p.click('#row-b'); await p.click('#flip-turn'); o.push(await shown(p), await p.evaluate(() => `${window.__log}`)); return o.join(' | '); }],
+ 'late with nothing above it: a new row': ['/bare', async (p) => { const o = []; await p.click('#flip-row'); await p.waitForTimeout(200); o.push(await shown(p)); await gate(p, 'row'); await p.waitForSelector('#row-b:text("new")'); o.push(await shown(p)); await p.click('#flip-turn'); o.push(await shown(p)); return o.join(' | '); }],
+ 'late code that fails reaches error.js': ['/bare/caught', async (p) => { await p.click('#flip-late'); await gate(p, 'late', 'fail'); return p.textContent('#err'); }],
+ 'late code that fails and nothing catches': ['/bare', async (p) => { await p.click('#flip-late'); await gate(p, 'late', 'fail'); await p.waitForSelector('text=load'); await p.waitForTimeout(400); return (await p.locator('body').innerText()).replace(/\s+/g, ' '); }],
+ 'late code under a loading.js': ['/bare/loading', async (p) => { const o = []; await p.fill('#field', 'typed'); await p.click('#flip-late'); await p.waitForSelector('#loading'); o.push(await p.isVisible('main')); await gate(p, 'late'); await p.waitForSelector('#late'); return [...o, await shown(p), await p.inputValue('#field'), await p.locator('#loading').count()].join(' | '); }],
+ 'late code on the page from the start': ['/bare/first', async (p) => { const o = [await shown(p)]; await gate(p, 'late'); await p.click('#after'); return [...o, await shown(p), await p.textContent('#after')].join(' | '); }],
+ 'a link to a page with late code': ['/', async (p) => { await p.click('#layout-count'); await p.click('#to-first'); await gate(p, 'late'); await p.waitForSelector('#late'); await p.click('#after'); const o = [await shown(p), await p.textContent('#after'), await p.textContent('#layout-count')]; await p.goBack(); await p.waitForSelector('h1:text("Home")'); return o.join(' | '); }],
+});
+
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
 const MISSING = ['View transitions'];
 
