@@ -21,7 +21,6 @@ import { ErrorBoundary } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
 import { isRedirectError } from './components/redirect-error';
 import { getRedirectTypeFromError, getURLFromRedirectError } from './components/redirect';
-import { AppRouterAnnouncer } from './components/app-router-announcer';
 import { getParamValueFromCacheKey } from './route-params';
 import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
 import { onCaughtError, onUncaughtError } from './react-client-callbacks/error-boundary-callbacks';
@@ -441,7 +440,7 @@ function Router({ first, globalError }) {
   React.useEffect(watchHistory, []);
   const provide = (context, value, children) => jsx(context.Provider, { value, children });
   const content = jsxs(RedirectBoundary, {
-    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
+    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(Announcer, { tree })],
   });
   return jsxs(Fragment, {
     children: [
@@ -451,6 +450,30 @@ function Router({ first, globalError }) {
           jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
     ],
   });
+}
+
+/** Tells a screen reader the title of each new page, from the element where Next has it. */
+function Announcer({ tree }) {
+  const said = useRef(null);
+  const last = useRef();
+  React.useEffect(() => {
+    const place = document.createElement('next-route-announcer');
+    place.style.cssText = 'position:absolute';
+    const text = said.current = Object.assign(document.createElement('div'), { ariaLive: 'assertive', id: '__next-route-announcer__', role: 'alert' });
+    text.style.cssText = 'position:absolute;border:0;height:1px;margin:-1px;padding:0;width:1px;clip:rect(0 0 0 0);overflow:hidden;white-space:nowrap;word-wrap:normal';
+    // In a shadow, away from the site's styles.
+    place.attachShadow({ mode: 'open' }).append(text);
+    document.body.append(place);
+    return () => place.remove();
+  }, []);
+  React.useEffect(() => {
+    const header = document.querySelector('h1');
+    const title = document.title || header?.innerText || header?.textContent || '';
+    // A screen reader says the first page's title by itself.
+    if (last.current !== undefined && last.current !== title) said.current.textContent = title;
+    last.current = title;
+  }, [tree]);
+  return null;
 }
 
 /** Draws nothing from a redirect until another page is here: drawn again before that, it would only redirect again. */
