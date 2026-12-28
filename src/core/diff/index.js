@@ -924,7 +924,7 @@ function diffElementChildren(
 
 	// Remove children that are not part of any vnode.
 	// The browser, extensions and Next add their own to these three.
-	if (excessDomChildren && !/^(html|head|body)$/.test(newVNode.type))
+	if (excessDomChildren && !isOnly(newVNode.type))
 		excessDomChildren.some(removeNode);
 
 	// diffChildren leaves its first child here, right only for a component.

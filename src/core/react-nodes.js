@@ -3,6 +3,7 @@
 import { BaseComponent } from './component';
 import { createElement, createVNode, Fragment } from './create-element';
 import { SVG_NAMESPACE, VNODE_MARKER } from './constants';
+import { isArray, isOnly } from './util';
 
 export const ELEMENT = Symbol.for('react.transitional.element');
 const LAZY = Symbol.for('react.lazy');
@@ -102,7 +103,7 @@ export function coerce(child, namespace) {
 			if (!lazyNodes.has(child)) {
 				try {
 					child = read(child);
-					if (child == null || typeof child != 'object' || Array.isArray(child))
+					if (child == null || typeof child != 'object' || isArray(child))
 						return child;
 					continue;
 				} catch (e) {
@@ -134,7 +135,7 @@ export function needsCode(x) {
 			return true;
 		}
 		if (needsCode(x)) return true;
-	} else if (Array.isArray(x)) {
+	} else if (isArray(x)) {
 		if (x.some(needsCode)) return true;
 	} else if (x.$$typeof === ELEMENT) {
 		const { type, props } = x;
@@ -171,7 +172,7 @@ const settledOwn = new WeakSet();
 
 /** An element from the server that is attached as a part of its own. */
 export const isPart = type =>
-	typeof type == 'string' && !/^(html|head|body)$/.test(type);
+	typeof type == 'string' && !isOnly(type);
 
 export const ALL = 1;
 const NOTE = 2;
@@ -223,7 +224,7 @@ export function settle(root, own, how) {
 		const x = stack.pop();
 		if (!x || typeof x != 'object' || settled.has(x) || seen.has(x)) continue;
 		seen.add(x);
-		if (Array.isArray(x)) {
+		if (isArray(x)) {
 			for (const y of x) if (y && typeof y == 'object') stack.push(y);
 		} else if (isLazy(x)) wait(x);
 		else if (x.$$typeof === ELEMENT) {
@@ -278,7 +279,8 @@ const ATTR = {
 };
 const claimed = new WeakSet();
 
-const attrsOf = p => {
+/** The attributes for these props. */
+export const attrsOf = p => {
 	const out = {};
 	for (const k in p) {
 		const v = p[k];

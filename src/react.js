@@ -35,6 +35,7 @@ import {
 import { createVNode } from './core/create-element';
 import {
 	ALL,
+	attrsOf,
 	builtins,
 	ensure,
 	isElement,
@@ -358,38 +359,11 @@ function flushSync(fn) {
 	}
 }
 
-const link = (rel, href, o = {}) =>
-	void ensure(
-		'link',
-		{
-			rel,
-			href,
-			as: o.as,
-			crossorigin: o.crossOrigin,
-			integrity: o.integrity,
-			type: o.type,
-			nonce: o.nonce,
-			fetchpriority: o.fetchPriority,
-			imagesrcset: o.imageSrcSet,
-			imagesizes: o.imageSizes,
-			media: o.media,
-			'data-precedence': o.precedence
-		},
-		true
-	);
-const script = (src, o = {}) =>
-	void ensure(
-		'script',
-		{
-			src,
-			async: '',
-			type: o.type,
-			crossorigin: o.crossOrigin,
-			integrity: o.integrity,
-			nonce: o.nonce
-		},
-		true
-	);
+/** Adds a tag to the head, unless the page has it. `options` are named as in React. */
+const link = (rel, href, options) =>
+	void ensure('link', attrsOf({ ...options, rel, href }), true);
+const script = (src, options) =>
+	void ensure('script', attrsOf({ ...options, as: null, src, async: true }), true);
 
 // The names the Flight client calls to fetch a page's files early.
 const hints = {
@@ -400,7 +374,7 @@ const hints = {
 	L: (href, as, o) => link('preload', href, { ...o, as }),
 	m: (href, o) => link('modulepreload', href, o),
 	X: script,
-	S: (href, precedence, o) => link('stylesheet', href, { ...o, precedence }),
+	S: (href, precedence, o) => link('stylesheet', href, { ...o, as: null, precedence }),
 	M: (src, o) => script(src, { ...o, type: 'module' })
 };
 
