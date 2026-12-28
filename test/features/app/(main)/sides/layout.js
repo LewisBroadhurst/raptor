@@ -1,0 +1,1 @@
+import Link from 'next/link'; import Marker from '../marker'; export default function L({ children, side }) { return <>{children}<aside id="side">{side}</aside><Marker /><Link id="sides-in" href="/sides/in">in</Link></>; }

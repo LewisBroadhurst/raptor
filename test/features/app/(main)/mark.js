@@ -1,0 +1,1 @@
+import { cookies } from 'next/headers'; export default async function Mark({ id }) { const { value } = (await cookies()).get('mark') ?? {}; globalThis.drawn ??= 0; return <p id={id} data-drawn={++globalThis.drawn}>{value ?? 'none'}</p>; }
