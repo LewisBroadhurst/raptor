@@ -1,7 +1,7 @@
 // Runs each of Next's features on the same site with React and with Raptor. Both must do the same.
 import http from 'node:http';
 import { expect, test } from '@playwright/test';
-import { ORIGINS } from './sites.mjs';
+import { KINDS, ORIGINS } from './sites.mjs';
 
 // name: [address, what to do and report, when to start, browser options]
 const TRIES = {
@@ -133,7 +133,7 @@ const MISSING = ['View transitions'];
 for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries(TRIES)) {
   test(name, async ({ browser }) => {
     test.fail(MISSING.includes(name));
-    const [react, raptor] = await Promise.all(ORIGINS.map(async (origin) => {
+    const tried = await Promise.allSettled(ORIGINS.map(async (origin) => {
       const context = await browser.newContext(options);
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
@@ -145,6 +145,10 @@ for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries
       await context.close();
       return { result, errors };
     }));
+    // Which of the two could not finish, or both: then the browser or the page is the reason.
+    const stuck = tried.flatMap(({ reason }, i) => (reason ? [`${KINDS[i]}: ${reason.message}`] : []));
+    if (stuck.length) throw new Error(`Could not finish with ${stuck.join('\n\n')}`, { cause: tried.find((t) => t.reason).reason });
+    const [react, raptor] = tried.map((t) => t.value);
     expect(raptor.result, 'Raptor does what React does').toBe(react.result);
     expect(raptor.errors.length, `errors in Raptor: ${raptor.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
   });

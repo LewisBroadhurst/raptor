@@ -23,3 +23,4 @@ export function Dialog({ children }) { const [open, set] = useState(false); retu
 export function Overlay() { return useContext(Open) && <div id="overlay" />; }
 export function Content({ children }) { return useContext(Open) && <aside>{children}</aside>; }
 export function List({ children }) { return <ul>{Children.map(children, (x) => <li>{x}</li>)}</ul>; }
+export const Unused = () => null;

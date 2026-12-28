@@ -1,1 +1,0 @@
-export default function L() { return <p id="loading">Loading</p>; }
