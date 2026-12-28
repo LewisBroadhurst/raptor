@@ -23,7 +23,9 @@ export function createContext(defaultValue) {
 				}
 			};
 
+			this._readers = subs;
 			this.sub = c => {
+				if (c._rehearsed) return;
 				subs.add(c);
 				let old = c.componentWillUnmount;
 				c.componentWillUnmount = () => {
