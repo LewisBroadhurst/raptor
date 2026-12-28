@@ -127,3 +127,28 @@ export function ShortProps() {
   const [on, turn] = useReducer((x) => !x, true);
   return <button id="short" onClick={turn}>{on && <Short {...Object.fromEntries(LETTERS.map((x) => [x, { hide: true }]))} />} short</button>;
 }
+
+// Keys that count how often they are read as text. Reading each against every old row takes long.
+let read = 0;
+class Key { constructor(name) { this.name = name; } toString() { read++; return this.name; } }
+const ROWS = Array.from({ length: 400 }, (_, i) => i);
+const LISTS = [
+  ROWS.map((i) => `a${i}`),
+  ROWS.map((i) => new Key(`b${i}`)),
+  // Every third row goes, and the rest are sorted another way.
+  ROWS.filter((i) => i % 3).map((i) => `b${(i * 7) % 400}`),
+];
+export function Keyed() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const list = useRef(null);
+  const [seen, setSeen] = useState('');
+  useLayoutEffect(() => {
+    const rows = [...list.current.children];
+    const kept = rows.filter((x) => x.row === x.textContent).length;
+    for (const x of rows) x.row = x.textContent;
+    const many = read > 10 * ROWS.length;
+    read = 0;
+    setSeen((s) => `${s} ${kept} of ${rows.length} kept, ${many ? 'many' : 'few'} reads;`);
+  }, [step]);
+  return <><button id="relist" onClick={next}>Change the list</button><p id="relisted">{seen}</p><ul ref={list} hidden>{LISTS[step].map((x) => <li key={x}>{x.name ?? x}</li>)}</ul></>;
+}

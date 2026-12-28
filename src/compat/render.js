@@ -7,7 +7,7 @@ import {
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { release } from 'preact/hooks';
 import { urgently } from '../core/component';
-import { settle, ELEMENT, readThenable } from '../core/react-nodes';
+import { late, settle, ELEMENT, readThenable } from '../core/react-nodes';
 import { assign, IS_NON_DIMENSIONAL } from './util';
 
 export const REACT_ELEMENT_TYPE = ELEMENT;
@@ -327,8 +327,11 @@ export const use = /* @__PURE__ */ initRenderTracking(function use(resource) {
 	if (resource.then) {
 		if (resource.status == 'fulfilled') {
 			// A held page change waits for all of the next page.
+			const before = late.size;
 			const wait = currentComponent._held && settle(resource.value);
 			if (wait) throw wait;
+			// With something late in it, it is rehearsed before it is drawn.
+			if (wait === false && !before) throw Promise.resolve();
 			return resource.value;
 		}
 		return readThenable(resource);
