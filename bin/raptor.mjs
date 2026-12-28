@@ -68,6 +68,8 @@ const PACKED = [
   'shared/lib/server-inserted-html.shared-runtime',
 ];
 
+// What the router reads a page's data with.
+const READER = 'react-server-dom-webpack/client';
 const READERS = ['turbopack', 'webpack'].map((bundler) => `compiled/react-server-dom-${bundler}/cjs/react-server-dom-${bundler}-client.browser.production`);
 
 /** One hash for all of Next's own files, also when Raptor is in already. */
@@ -139,19 +141,23 @@ if (router) {
   const crashFile = path.join(esm, 'client/components/builtin/global-error');
   // Next's own file, also when Raptor is in already.
   const original = (file) => [`${file}.browser.js`, `${file}.next.js`, `${file}.js`].find((f) => existsSync(f));
-  const { outputFiles } = await build({
+  // Built twice. The first go finds what is taken from React's packages, and which of Next's files
+  // ask for another with `require`: the second imports those, which needs no wrapper around each file.
+  const required = [];
+  const taken = {};
+  const bundle = async (isFirst) => (await build({
     stdin: {
       contents: [
         `import * as router from 'raptor-router';`,
         ...PACKED.map((file, i) => `import * as m${i} from ${JSON.stringify(path.join(esm, file))};`),
         `const all = [router, ${PACKED.map((_, i) => `m${i}`).join(', ')}];`,
         `for (const m of all) Object.defineProperty(m, '__esModule', { value: true });`,
-        'module.exports = all;',
+        isFirst ? 'export default all;' : 'module.exports = all;',
       ].join('\n'),
       resolveDir: esm,
     },
-    bundle: true, write: false, format: 'cjs', target: 'es2022', legalComments: 'none',
-    minify: !flag('debug'),
+    bundle: true, write: false, format: isFirst ? 'esm' : 'cjs', target: 'es2022', legalComments: 'none',
+    minify: !isFirst && !flag('debug'),
     // Next's build fills in the rest of `process.env`.
     define: {
       'process.env.NODE_ENV': '"production"', 'process.env.__NEXT_DEV_SERVER': 'false',
@@ -160,24 +166,39 @@ if (router) {
     plugins: [{
       name: 'next',
       setup(build) {
-        build.onResolve({ filter: /.*/ }, ({ path: id, resolveDir, kind }) => {
+        build.onResolve({ filter: /.*/ }, ({ path: id, resolveDir, kind, namespace }) => {
           if (id === 'raptor-router') return { path: ours };
-          if (!/^[./]/.test(id) || kind === 'dynamic-import') return { path: id, external: true };
+          if (kind === 'dynamic-import' || namespace === 'outside') return { path: id, external: true };
+          if (!/^[./]/.test(id)) return isFirst ? { path: id, external: true } : { path: id, namespace: 'outside' };
+          if (kind === 'require-call') required.push(id);
           const file = path.resolve(resolveDir, id).replace(/\.js$/, '');
           if (ROUTER.includes(path.relative(esm, file))) return { path: ours };
           if (file === crashFile) return { path: crash };
           return { path: original(file) ?? original(path.join(file, 'index')), sideEffects: false };
         });
-        build.onLoad({ filter: /\.js$/ }, ({ path: file }) => ({
-          contents: readFileSync(file, 'utf8').replaceAll('typeof window', '"object"'),
-          resolveDir: file === ours ? path.join(esm, 'client') : path.dirname(file),
+        build.onLoad({ filter: /\.js$/, namespace: 'file' }, ({ path: file }) => {
+          let contents = readFileSync(file, 'utf8').replaceAll('typeof window', '"object"');
+          for (const [i, id] of [...new Set(isFirst ? [] : required)].entries()) {
+            if (contents.includes(`require('${id}')`)) contents = `import * as required${i} from '${id}';\n${contents.replaceAll(`require('${id}')`, `required${i}`)}`;
+          }
+          return { contents, resolveDir: file === ours ? path.join(esm, 'client') : path.dirname(file) };
+        });
+        // Webpack builds the Pages Router's half of Next too, where it doesn't know the reader by name.
+        build.onLoad({ filter: /.*/, namespace: 'outside' }, ({ path: id }) => ({
+          contents: `const all = ${id === READER ? `process.env.TURBOPACK ? require('${id}') : require('../compiled/${id}.browser')` : `require('${id}')`};
+export default all;
+export const { ${[...taken[id]].join(', ')} } = all;`,
         }));
       },
     }],
-  });
-  // Webpack builds the Pages Router's half of Next too, where it doesn't know the reader by name.
-  const reader = 'require("react-server-dom-webpack/client")';
-  put(path.join(client, 'raptor.js'), outputFiles[0].text.replace(reader, `(process.env.TURBOPACK?${reader}:require("../compiled/react-server-dom-webpack/client.browser"))`));
+  })).outputFiles[0].text;
+  const firstGo = await bundle(true);
+  for (const [, all, names, id] of firstGo.matchAll(/^import (?:\* as (\w+) |\w+,? ?)?(?:\{([^}]*)\} )?from "([^"]+)";$/gm)) {
+    taken[id] ??= new Set();
+    for (const name of names?.split(',') ?? []) taken[id].add(name.trim().split(' ')[0]);
+    for (const [, name] of all ? firstGo.matchAll(new RegExp(`\\b${all}\\.(\\w+)`, 'g')) : []) taken[id].add(name);
+  }
+  put(path.join(client, 'raptor.js'), await bundle(false));
 }
 
 // What reads a page's data. Packing up what a server action is given is about a quarter
