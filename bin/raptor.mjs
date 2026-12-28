@@ -187,6 +187,8 @@ if (router) {
           for (const [i, id] of [...new Set(isFirst ? [] : required)].entries()) {
             if (contents.includes(`require('${id}')`)) contents = `import * as required${i} from '${id}';\n${contents.replaceAll(`require('${id}')`, `required${i}`)}`;
           }
+          // By its name, so esbuild needn't make an object of all the file has.
+          contents = contents.replace(/const \{ (\w+) \} =(\s*(?:\/\/.*\s+)*required\d+);/g, 'const $1 =$2.$1;');
           return { contents, resolveDir: file === ours ? path.join(esm, 'client') : path.dirname(file) };
         });
         // Webpack builds the Pages Router's half of Next too, where it doesn't know the reader by name.

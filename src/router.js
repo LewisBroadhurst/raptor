@@ -15,7 +15,7 @@ import { jsx, jsxs } from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createFromReadableStream, createTemporaryReferenceSet, loadReply } from 'react-server-dom-webpack/client';
-import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
+import { AppRouterContext, LayoutRouterContext, TemplateContext } from '../shared/lib/app-router-context.shared-runtime';
 import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
 import { ErrorBoundary, ErrorBoundaryHandler } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
@@ -31,7 +31,6 @@ import { removeBasePath } from './remove-base-path';
 import { hexHash } from '../shared/lib/hash';
 import { markedSearch } from 'raptor-mark';
 
-const { LayoutRouterContext, TemplateContext } = Contexts;
 export const IDLE_LINK_STATUS = { pending: false };
 export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
@@ -447,7 +446,7 @@ function Router({ first, globalError }) {
     children: [
       jsx(Address, { page }),
       provide(Hooks.PathParamsContext, params, provide(Hooks.PathnameContext, pathname, provide(Hooks.SearchParamsContext, search,
-        provide(Contexts.AppRouterContext, router, provide(LayoutRouterContext, layout,
+        provide(AppRouterContext, router, provide(LayoutRouterContext, layout,
           jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
     ],
   });
