@@ -6,10 +6,22 @@ import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { DEV_PORT, KINDS, NEXT, NEXT_VERSION, RAPTOR, run, siteOf } from './sites.mjs';
+import { DEV_PORT, KINDS, NEXT, NEXT_VERSION, RAPTOR, WEBPACK_PORT, run, siteOf } from './sites.mjs';
 
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+
+/** The JavaScript an average page of a built site loads, in KB gzipped. */
+function weigh(site) {
+  const build = path.join(site, '.next');
+  const pages = filesIn(path.join(build, 'server/app')).filter((file) => file.endsWith('.html'));
+  const weights = pages.map((page) => {
+    const scripts = [...readFileSync(page, 'utf8').matchAll(/<script[^>]*src="\/_next\/(static\/[^"?]+\.js)[^>]*>/g)];
+    const files = new Set(scripts.filter(([tag]) => !/nomodule/i.test(tag)).map(([, file]) => decodeURIComponent(file)));
+    return [...files].reduce((sum, file) => sum + gzipSync(readFileSync(path.join(build, file)), { level: 9 }).length, 0);
+  });
+  return weights.reduce((a, b) => a + b, 0) / weights.length / 1000;
+}
 
 test('--restore puts Next back, also after two installs', () => {
   const site = mkdtempSync(path.join(os.tmpdir(), 'raptor-restore-'));
@@ -93,27 +105,43 @@ test('goes on Next 16.5 and newer, and says when it is new to it', () => {
   }
 });
 
-test('a site builds with webpack too', () => {
+test('a site builds with webpack too, with styles that come later and no Next router', async ({ page }) => {
+  test.slow();
   const site = mkdtempSync(path.join(os.tmpdir(), 'raptor-webpack-'));
+  let server;
   try {
     cpSync(siteOf('raptor'), site, { recursive: true, filter: (file) => file !== path.join(siteOf('raptor'), '.next') });
     run(site, 'node', NEXT, 'build', '--webpack');
+    expect.soft(weigh(site), "Next's router is about 40 KB more").toBeLessThan(60);
+
+    const origin = `http://localhost:${WEBPACK_PORT}`;
+    server = spawn('node', [NEXT, 'start', '--port', String(WEBPACK_PORT)], { cwd: site, stdio: 'ignore' });
+    await expect.poll(() => fetch(`${origin}/css`).then((r) => r.status, () => 0), { timeout: 40_000 }).toBe(200);
+    await page.goto(`${origin}/css`);
+    const shared = page.locator('#shared');
+    await expect(shared).toHaveCSS('color', 'rgb(1, 1, 1)');
+    // Fetched on a press: its CSS module, its global styles, and those win over the page's own.
+    await page.click('#more');
+    await expect(page.locator('#late')).toHaveCSS('color', 'rgb(2, 2, 2)');
+    await expect(page.locator('#late')).toHaveCSS('background-color', 'rgb(2, 2, 2)');
+    await expect(shared).toHaveCSS('color', 'rgb(2, 2, 2)');
+    // The next page's styles come after those, and stay, as with React.
+    await page.click('#to-next');
+    await expect(page.locator('#styled')).toHaveCSS('color', 'rgb(3, 3, 3)');
+    await expect(shared).toHaveCSS('color', 'rgb(3, 3, 3)');
+    await page.goBack();
+    await page.click('#more');
+    await expect(page.locator('#late')).toHaveCSS('color', 'rgb(2, 2, 2)');
+    await expect(shared).toHaveCSS('color', 'rgb(3, 3, 3)');
+    expect(await page.locator('link[rel=stylesheet]').count(), 'each file once').toBe(3);
   } finally {
+    server?.kill();
     rmSync(site, { recursive: true, force: true });
   }
 });
 
 test('a page loads less JavaScript than the limit', () => {
-  const [react, raptor] = KINDS.map((kind) => {
-    const build = path.join(siteOf(kind), '.next');
-    const pages = filesIn(path.join(build, 'server/app')).filter((file) => file.endsWith('.html'));
-    const weights = pages.map((page) => {
-      const scripts = [...readFileSync(page, 'utf8').matchAll(/<script[^>]*src="\/_next\/(static\/[^"?]+\.js)[^>]*>/g)];
-      const files = new Set(scripts.filter(([tag]) => !/nomodule/i.test(tag)).map(([, file]) => file));
-      return [...files].reduce((sum, file) => sum + gzipSync(readFileSync(path.join(build, file)), { level: 9 }).length, 0);
-    });
-    return weights.reduce((a, b) => a + b, 0) / weights.length / 1000;
-  });
+  const [react, raptor] = KINDS.map((kind) => weigh(siteOf(kind)));
   console.log(`An average page: ${react.toFixed(1)} KB with React, ${raptor.toFixed(1)} KB with Raptor.`);
   expect(react, 'the React site is still a fair comparison').toBeGreaterThan(130);
   expect(raptor, 'raise this only on purpose').toBeLessThan(47);
