@@ -18,6 +18,9 @@ const converted = new WeakMap();
 /** The props of what came in the page's data, not drawn by a component. */
 export const fromServer = new WeakSet();
 
+/** Whether React would call it an element: made here, or in the page's data. */
+export const isElement = x => !!x && x.$$typeof === ELEMENT;
+
 export const isLazy = x => x.$$typeof === LAZY;
 export const read = lazy => lazy._init(lazy._payload);
 
@@ -84,10 +87,7 @@ function loaded(wrapper) {
 export function toVNode(el) {
 	let vnode = converted.get(el);
 	if (!vnode) {
-		vnode = createElement(
-			resolveType(el.type),
-			el.key == null ? el.props : { ...el.props, key: el.key }
-		);
+		vnode = createVNode(el.type, el.props, el.key);
 		converted.set(el, vnode);
 		fromServer.add(vnode.props);
 	}

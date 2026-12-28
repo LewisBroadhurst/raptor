@@ -1,8 +1,6 @@
 import { cloneElement } from 'preact';
-import { VNODE_MARKER } from '../core/constants';
-import { ELEMENT, isLazy, read, readThenable, toVNode } from '../core/react-nodes';
+import { isElement, isLazy, read, readThenable } from '../core/react-nodes';
 
-const isElement = x => !!x && x.$$typeof === ELEMENT;
 const escape = key =>
 	'$' + ('' + key).replace(/[=:]/g, c => (c == '=' ? '=0' : '=2'));
 const slashes = key => ('' + key).replace(/\/+/g, '$&/');
@@ -37,9 +35,7 @@ function mapInto(out, children, prefix, fn) {
 			const own =
 				x.key != null && (!child || child.key !== x.key) ? slashes(x.key) + '/' : '';
 			out.push(
-				cloneElement(x.constructor === VNODE_MARKER ? x : toVNode(x), {
-					key: prefix + own + name
-				})
+				cloneElement(x, { key: prefix + own + name })
 			);
 		} else if (x != null && typeof x != 'boolean') out.push(x);
 	});

@@ -1,7 +1,7 @@
 // The browser's `react`, `react/jsx-runtime`, `react-dom` and
 // `react-dom/client`, in one file because they share state.
 import {
-	cloneElement as coreClone,
+	cloneElement,
 	Component,
 	createContext,
 	createElement,
@@ -36,12 +36,10 @@ import { createVNode } from './core/create-element';
 import {
 	ALL,
 	builtins,
-	ELEMENT,
 	ensure,
-	settle,
-	toVNode
+	isElement,
+	settle
 } from './core/react-nodes';
-import { VNODE_MARKER } from './core/constants';
 import { hurry } from './core/slice';
 import { Children } from './compat/Children';
 import { forwardRef } from './compat/forwardRef';
@@ -52,12 +50,6 @@ import { use, useSyncExternalStore } from './compat/render';
 import { lazy, Suspense } from './compat/suspense';
 
 const version = '19.3.0';
-const isValidElement = x => !!x && x.$$typeof === ELEMENT;
-
-function cloneElement(el, ...rest) {
-	return coreClone(el.constructor === VNODE_MARKER ? el : toVNode(el), ...rest);
-}
-
 function jsx(type, props, key) {
 	if ('ref' in props && typeof type != 'function') {
 		const { ref, ...rest } = props;
@@ -317,7 +309,7 @@ export const React = {
 	createElement,
 	createRef,
 	forwardRef,
-	isValidElement,
+	isValidElement: isElement,
 	lazy,
 	memo,
 	startTransition: fn => void startTransition(fn),
