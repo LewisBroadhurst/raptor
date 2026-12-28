@@ -86,6 +86,8 @@ const start = (kind, link) => async (p) => {
     await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
     await p.waitForFunction(() => performance.getEntriesByType('paint').length);
     release();
+    // A press from before the scripts are here is lost, with React too.
+    await p.waitForFunction(() => [...document.querySelectorAll('button')].every((x) => Object.keys(x).some((k) => k.startsWith('__reactProps$'))));
   }
   return id;
 };
