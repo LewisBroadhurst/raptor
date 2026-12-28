@@ -1,3 +1,4 @@
+import { COMPONENT_DIRTY } from '../core/constants';
 import { settle } from '../core/react-nodes';
 import { options as _options } from 'preact';
 
@@ -20,6 +21,27 @@ function whenReady(state) {
 	const wait = state._nextValue && settle(state._nextValue[0]);
 	if (wait) wait.then(() => whenReady(state));
 	else state._component.setState({});
+}
+
+/**
+ * A rehearsed component that sets its own state as it is drawn: only its
+ * stand-in's changes. What it sets elsewhere is for the real draw.
+ */
+function rehearse(state, action) {
+	const c = currentComponent;
+	if (!c || !c._rehearsed) return;
+	const own = c.__hooks._list.find(
+		h => h._component && h._value[1] == state._value[1]
+	);
+	if (own) {
+		const now = (own._nextValue || own._value)[0];
+		const next = own._reducer(now, action);
+		if (!ObjectIs(now, next)) {
+			own._nextValue = [next, own._value[1]];
+			c._bits |= COMPONENT_DIRTY;
+		}
+	}
+	return true;
 }
 
 /** Makes a transition wait until `c` is drawn. */
@@ -316,6 +338,8 @@ export function useReducer(reducer, initialState, init) {
 			!init ? invokeOrReturn(undefined, initialState) : init(initialState),
 
 			action => {
+				if (rehearse(hookState, action)) return;
+
 				const t = transition.current;
 				const isLate = t && t.late && !transition.sync;
 				if (isLate) putOff(hookState, t);

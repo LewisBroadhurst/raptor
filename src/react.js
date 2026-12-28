@@ -14,6 +14,7 @@ import {
 import * as hooks from 'preact/hooks';
 import { createVNode } from './core/create-element';
 import {
+	ALL,
 	builtins,
 	ELEMENT,
 	ensure,
@@ -137,7 +138,7 @@ function useDeferredValue(value, initial) {
 		let live = shown !== value;
 		const swap = () => {
 			if (!live) return;
-			const wait = settle(value);
+			const wait = settle(value, false, ALL);
 			if (wait) wait.then(swap);
 			else show(() => value);
 		};
@@ -438,7 +439,7 @@ export const ReactDOM = {
 	version
 };
 
-const rootOf = children => createElement(Suspense, { fallback: null }, children);
+const rootOf = children => createElement(Suspense, { fallback: null, _isRoot: true }, children);
 
 function report({ onCaughtError } = {}) {
 	if (onCaughtError)
@@ -454,7 +455,7 @@ function createRoot(container, opts, started) {
 			latest = children;
 			const draw = () => {
 				if (latest !== children) return;
-				const wait = settle(children);
+				const wait = settle(children, false, ALL);
 				if (wait) return void wait.then(draw);
 				// Next draws a 404 over the server's empty document.
 				if (!started && container.nodeType == 9)
