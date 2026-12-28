@@ -221,7 +221,6 @@ for (const bundler of ['turbopack', 'webpack']) {
   const source = readFileSync(path.join(folder, `cjs/react-server-dom-${bundler}-client.browser.production.js`), 'utf8');
   if (!known.test(source) || !register.test(source)) fail("This copy of Next has a page reader Raptor doesn't know.");
   const module = source.replace('"use strict";', '')
-    .replace(/^var (\w+) = require\("([^"]+)"\);/gm, 'import * as $1 from "$2";')
     .replace(/^exports\.(\w+) = /gm, 'export const $1 = ');
   const client = `${module.replace(register, (start) => `${start}\n  loadReply().catch(() => {});`)}
 export const known = knownServerReferences;
@@ -231,8 +230,11 @@ export function loadReply() {
 }`;
   const pack = async (file, names, contents) => {
     const { outputFiles } = await build({
-      stdin: { contents: `export { ${names} } from 'whole';`, resolveDir: folder },
+      stdin: { contents: `import { ${names} } from 'whole';\nmodule.exports = { ${names} };`, resolveDir: folder },
       bundle: true, write: false, format: 'cjs', target: 'es2022', legalComments: 'none', minify: !flag('debug'),
+      // Fields only this code sees. The library reads the two that are kept.
+      mangleProps: flag('debug') ? undefined : /^_[a-z]|^(deps|errored|parentObject|enqueueValue|enqueueModel)$/,
+      reserveProps: /^_(payload|init)$/,
       external: ['react-dom', './raptor-client.js', './raptor-reply.js'],
       plugins: [{
         name: 'whole',
