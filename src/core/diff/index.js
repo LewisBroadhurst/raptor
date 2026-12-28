@@ -735,7 +735,8 @@ function diffElementNodes(
 		for (i in newProps) {
 			value = newProps[i];
 			if (i == 'children') {
-				newChildren = value;
+				// As in React, what is in a <noscript> is for the server.
+				if (nodeType != 'noscript') newChildren = value;
 			} else if (i == 'dangerouslySetInnerHTML') {
 				newHtml = value;
 			} else if (i == 'value') {

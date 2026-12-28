@@ -7,14 +7,36 @@ import { isDiscrete, urgently } from '../component';
 // collide across instances.
 let EVENT_DISPATCHED = Symbol();
 
+// Styles whose numbers are no lengths. Its first branch is for `--custom` ones.
+const NO_UNIT =
+	/^(-|f[lo].*[^se]$|g.{5,}[^ps]$|z|o[pr]|(W.{5})?[lL]i.*(t|mp)$|an|(bo|s).{4}Im|sca|m.{6}[ds]|ta|c.*[st]$|wido|ini|asp|fill|st)/;
+
 function setStyle(style, key, value) {
 	if (value == NULL) value = '';
+	else if (typeof value == 'number' && !NO_UNIT.test(key)) value += 'px';
 	if (key[0] == '-') {
 		style.setProperty(key, value);
 	} else {
 		style[key] = value;
 	}
 }
+
+// Attributes React names in one word and SVG with dashes.
+const DASHED =
+	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
+
+// Set as attributes, not as properties of the element. The default of `tabIndex`
+// in browsers is `-1`, and an empty string is cast to `0` instead.
+const ATTRIBUTES = new Set(
+	'width height href list form tabIndex download rowSpan colSpan role popover translate'.split(' ')
+);
+
+// Events by another name than React's.
+const EVENTS = { doubleclick: 'dblclick', focus: 'focusin', blur: 'focusout' };
+
+/** Whether React's `onChange` is told of each change to `el`, not of the last one. */
+const isText = el =>
+	/^(input|textarea)$/.test(el.localName) && !/fil|che|rad/.test(el.type);
 
 const CAPTURE_REGEX = /(PointerCapture)$|Capture$/i;
 
@@ -44,30 +66,16 @@ let eventClock = 0;
  * @param {string} namespace Whether or not this DOM node is an SVG node or not
  */
 export function setProperty(dom, name, value, oldValue, namespace) {
-	let useCapture;
-
 	if (name == 'style') {
-		if (typeof value == 'string') {
-			dom.style.cssText = value;
-		} else {
-			if (typeof oldValue == 'string') {
-				dom.style.cssText = oldValue = '';
-			}
-
-			if (oldValue) {
-				for (name in oldValue) {
-					if (!(value && name in value)) {
-						setStyle(dom.style, name);
-					}
-				}
-			}
-
-			if (value) {
-				for (name in value) {
-					if (!oldValue || value[name] !== oldValue[name]) {
-						setStyle(dom.style, name, value[name]);
-					}
-				}
+		const { style } = dom;
+		// What was in the page already.
+		if (typeof oldValue == 'string') style.cssText = oldValue = '';
+		for (name in oldValue) {
+			if (!(value && name in value)) setStyle(style, name);
+		}
+		for (name in value) {
+			if (!oldValue || value[name] !== oldValue[name]) {
+				setStyle(style, name, value[name]);
 			}
 		}
 	}
@@ -87,7 +95,7 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 			// function can back several listeners that were attached at different
 			// times.
 			(dom._attached || (dom._attached = {}))[name] = eventClock;
-			useCapture = name != (name = name.replace(CAPTURE_REGEX, '$1'));
+			let useCapture = name != (name = name.replace(CAPTURE_REGEX, '$1'));
 			if (PASSIVE.test(name))
 				useCapture = { capture: useCapture, passive: true };
 
@@ -97,39 +105,23 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 			name = name.slice(2);
 			if (name[0] < 'a') name = name.toLowerCase();
 
-			if (value) {
-				dom.addEventListener(name, proxy, useCapture);
-			} else {
-				dom.removeEventListener(name, proxy, useCapture);
-			}
+			name = EVENTS[name] || name;
+
+			const change = value ? 'addEventListener' : 'removeEventListener';
+			dom[change](name, proxy, useCapture);
+			if (name == 'change') dom[change]('input', proxy, useCapture);
 		}
 	} else if (typeof value == 'function' && /^(form)?action$/i.test(name)) {
 		// Run on submit, by react.js. The server wrote its own address and name
 		// here, for a form sent before this was attached.
 		dom.removeAttribute(name);
 		if (/^\$ACTION/.test(dom.getAttribute('name'))) dom.removeAttribute('name');
-	} else {
+	} else if (!name.startsWith('suppress')) {
+		if (name == 'className') name = 'class';
 		if (namespace == SVG_NAMESPACE) {
-			// Normalize incorrect prop usage for SVG:
-			// - xlink:href / xlinkHref --> href (xlink:href was removed from SVG and isn't needed)
-			// - className --> class
-			name = name.replace(/xlink(H|:h)/, 'h').replace(/sName$/, 's');
-		} else if (
-			name != 'width' &&
-			name != 'height' &&
-			name != 'href' &&
-			name != 'list' &&
-			name != 'form' &&
-			// Default value in browsers is `-1` and an empty string is
-			// cast to `0` instead
-			name != 'tabIndex' &&
-			name != 'download' &&
-			name != 'rowSpan' &&
-			name != 'colSpan' &&
-			name != 'role' &&
-			name != 'popover' &&
-			name in dom
-		) {
+			// xlink:href was removed from SVG and isn't needed.
+			name = name.replace(/xlink(H|:h)/, 'h');
+		} else if (!ATTRIBUTES.has(name) && name in dom) {
 			try {
 				dom[name] = value == NULL ? '' : value;
 				return;
@@ -143,10 +135,13 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 		// amount of exceptions would cost too many bytes. On top of
 		// that other frameworks generally stringify `false`.
 
+		if (!/-/.test(dom.localName) && DASHED.test(name))
+			name = name.replace(/[A-Z0-9]/g, '-$&').toLowerCase();
+
 		// Never serialize functions as attribute values.
 		if (typeof value == 'function') return;
 		if (value != NULL && (value !== false || name[4] == '-')) {
-			dom.setAttribute(name, name == 'popover' && value == true ? '' : value);
+			dom.setAttribute(name, value === true && /^(popover|download)$/.test(name) ? '' : value);
 		} else {
 			dom.removeAttribute(name);
 		}
@@ -177,6 +172,8 @@ function createEventProxy(name) {
 			} else if (e[EVENT_DISPATCHED] < this._attached[name]) {
 				return;
 			}
+			if (/^onChange/.test(name) && e.type == (isText(e.target) ? 'change' : 'input'))
+				return;
 			// Nothing in a shadow root is told of by `window.event`.
 			return urgently(
 				() => eventHandler(options.event ? options.event(e) : e),

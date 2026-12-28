@@ -291,7 +291,6 @@ function process() {
 				refQueue = [];
 				newVNode = assign({ constructor: VNODE_MARKER }, oldVNode);
 				newVNode._original = oldVNode._original + 1;
-				if (options.vnode) options.vnode(newVNode);
 
 				diff(
 					parentDom,

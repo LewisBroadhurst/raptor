@@ -9,14 +9,7 @@ import {
 	useState
 } from 'preact/hooks';
 import { urgently } from '../core/component';
-import { late, settle, ELEMENT, readThenable } from '../core/react-nodes';
-import { assign, IS_NON_DIMENSIONAL } from './util';
-
-export const REACT_ELEMENT_TYPE = ELEMENT;
-
-const CAMEL_PROPS =
-	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
-const CAMEL_REPLACE = /[A-Z0-9]/g;
+import { late, settle, readThenable } from '../core/react-nodes';
 
 // Made after React's own shim: use-sync-external-store/src/useSyncExternalStoreShimClient.js
 export function useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
@@ -51,9 +44,6 @@ function didSnapshotChange(shown) {
 	}
 }
 
-// Input types for which onchange should not be converted to oninput.
-const onChangeInputType = type => /fil|che|rad/.test(type);
-
 // Some libraries like `react-virtualized` explicitly check for this.
 Component.prototype.isReactComponent = true;
 
@@ -66,143 +56,6 @@ options.event = e => {
 		return this.defaultPrevented;
 	};
 	return (e.nativeEvent = e);
-};
-
-const classNameDescriptorNonEnumberable = {
-	configurable: true,
-	get() {
-		return this.class;
-	}
-};
-
-function handleDomVNode(vnode) {
-	let props = vnode.props,
-		type = vnode.type,
-		normalizedProps = {},
-		isNonDashedType = type.indexOf('-') == -1;
-
-	for (let i in props) {
-		let value = props[i];
-
-		if (
-			(i == 'value' && 'defaultValue' in props && value == null) ||
-			// Emulate React's behavior of not rendering the contents of noscript tags on the client.
-			(i == 'children' && type == 'noscript') ||
-			i.startsWith('suppress') ||
-			i == 'class' ||
-			i == 'className'
-		) {
-			// Skip applying value if it is null/undefined and we already set
-			// a default value
-			continue;
-		}
-
-		if (i == 'style' && value && value.constructor == Object) {
-			let cloned;
-			for (let key in value) {
-				if (typeof value[key] == 'number' && !IS_NON_DIMENSIONAL.test(key)) {
-					if (!cloned) {
-						cloned = value = assign({}, value);
-					}
-					value[key] += 'px';
-				}
-			}
-		} else if (i == 'defaultValue' && 'value' in props && props.value == null) {
-			// `defaultValue` is treated as a fallback `value` when a value prop is present but null/undefined.
-			// `defaultValue` for Elements with no value prop is the same as the DOM defaultValue property.
-			i = 'value';
-		} else if (i == 'download' && value === true) {
-			// Calling `setAttribute` with a truthy value will lead to it being
-			// passed as a stringified value, e.g. `download="true"`. React
-			// converts it to an empty string instead, otherwise the attribute
-			// value will be used as the file name and the file will be called
-			// "true" upon downloading it.
-			value = '';
-		} else if (i == 'translate' && value === 'no') {
-			value = false;
-		} else if (i[0] == 'o' && i[1] == 'n') {
-			let lowerCased = i.toLowerCase();
-			if (lowerCased == 'ondoubleclick') {
-				i = 'ondblclick';
-			} else if (
-				lowerCased == 'onchange' &&
-				(type == 'input' || type == 'textarea') &&
-				!onChangeInputType(props.type)
-			) {
-				lowerCased = i = 'oninput';
-			} else if (lowerCased == 'onfocus') {
-				i = 'onfocusin';
-			} else if (lowerCased == 'onblur') {
-				i = 'onfocusout';
-			}
-
-			// Add support for onInput and onChange, see #3561
-			// if we have an oninput prop already change it to oninputCapture
-			if (lowerCased == 'oninput') {
-				i = lowerCased;
-				if (normalizedProps[i]) {
-					i = 'oninputCapture';
-				}
-			}
-		} else if (isNonDashedType && i != 'children' && CAMEL_PROPS.test(i)) {
-			i = i.replace(CAMEL_REPLACE, '-$&').toLowerCase();
-		} else if (value === null) {
-			value = undefined;
-		}
-
-		normalizedProps[i] = value;
-	}
-
-
-	if (props.class && !props.className) {
-		normalizedProps.class = props.class;
-		Object.defineProperty(
-			normalizedProps,
-			'className',
-			classNameDescriptorNonEnumberable
-		);
-	} else if (props.className) {
-		normalizedProps.class = normalizedProps.className = props.className;
-	}
-
-	vnode.props = normalizedProps;
-}
-
-options.vnode = vnode => {
-	// only normalize props on Element nodes
-	if (typeof vnode.type == 'string') {
-		handleDomVNode(vnode);
-	} else if (typeof vnode.type == 'function') {
-		const shouldApplyRef =
-			'prototype' in vnode.type && vnode.type.prototype.render;
-		if ('ref' in vnode.props && shouldApplyRef) {
-			const { ref, ...rest } = vnode.props;
-			vnode.ref = ref;
-			vnode.props = rest;
-		}
-
-		if (vnode.type.defaultProps) {
-			let normalizedProps = assign({}, vnode.props);
-			for (let i in vnode.type.defaultProps) {
-				if (normalizedProps[i] === undefined) {
-					normalizedProps[i] = vnode.type.defaultProps[i];
-				}
-			}
-			vnode.props = normalizedProps;
-		}
-	}
-
-	// React 19 keeps `ref` in element.props for every element type, and that's
-	// where libraries detecting React 19 read it (e.g. MUI's getReactElementRef).
-	// DOM and class vnodes keep theirs on vnode.ref.
-	if (vnode.ref && !('ref' in vnode.props)) {
-		Object.defineProperty(vnode.props, 'ref', {
-			value: vnode.ref,
-			configurable: true,
-			writable: true
-		});
-	}
-	vnode.$$typeof = REACT_ELEMENT_TYPE;
 };
 
 /**

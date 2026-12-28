@@ -1,7 +1,6 @@
 import { assign, slice } from './util';
-import options from './options';
 import { NULL, UNDEFINED, VNODE_MARKER } from './constants';
-import { resolveType } from './react-nodes';
+import { ELEMENT, resolveType } from './react-nodes';
 
 let vnodeId = 0;
 
@@ -99,13 +98,37 @@ export function createVNode(type, props, key, ref, original) {
 		constructor: VNODE_MARKER,
 		_original: original || ++vnodeId,
 		_index: -1,
-		_flags: 0
+		_flags: 0,
+		$$typeof: ELEMENT
 	};
 
-	// Only invoke the vnode hook if this was *not* a direct copy:
-	if (!original && options.vnode) options.vnode(vnode);
+	// A direct copy has all of this already.
+	if (!original) {
+		if (type && type.prototype && type.prototype.render) classProps(vnode);
+		// React 19 keeps `ref` in element.props for every element type, and that's
+		// where libraries detecting React 19 read it (e.g. MUI's getReactElementRef).
+		// DOM and class vnodes keep theirs on vnode.ref.
+		if (vnode.ref && !('ref' in vnode.props)) {
+			Object.defineProperty(vnode.props, 'ref', {
+				value: vnode.ref,
+				configurable: true,
+				writable: true
+			});
+		}
+	}
 
 	return vnode;
+}
+
+/** A class gets its default props, and its ref is not one of its props. */
+function classProps(vnode) {
+	const { defaultProps } = vnode.type;
+	if (!defaultProps && !('ref' in vnode.props)) return;
+	const { ref = vnode.ref, ...props } = vnode.props;
+	for (const i in defaultProps)
+		if (props[i] === UNDEFINED) props[i] = defaultProps[i];
+	vnode.ref = ref;
+	vnode.props = props;
 }
 
 export function createRef() {
