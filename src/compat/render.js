@@ -1,14 +1,17 @@
 import { options, Component } from 'preact';
-import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
-import { release } from 'preact/hooks';
+import {
+	hydrationRoot,
+	self,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useState
+} from 'preact/hooks';
 import { urgently } from '../core/component';
 import { late, settle, ELEMENT, readThenable } from '../core/react-nodes';
 import { assign, IS_NON_DIMENSIONAL } from './util';
 
 export const REACT_ELEMENT_TYPE = ELEMENT;
-
-const MODE_HYDRATE = 1 << 5;
-let currentComponent, hydrationRoot, renderTrackingInitialized;
 
 const CAMEL_PROPS =
 	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
@@ -19,46 +22,44 @@ const CAMEL_REPLACE = /[A-Z0-9]/g;
  * on a high level this cuts out the warnings, ... and attempts a smaller implementation
  * @typedef {{ _value: any; _getSnapshot: () => any }} Store
  */
-export const useSyncExternalStore = /* @__PURE__ */ initRenderTracking(
-	function useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
-		const serverRendering = options._skipEffects || hydrationRoot || options._busy;
-		const value = serverRendering
-			? (getServerSnapshot || getSnapshot)()
-			: getSnapshot();
+export function useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
+	const serverRendering = options._skipEffects || hydrationRoot || options._busy;
+	const value = serverRendering
+		? (getServerSnapshot || getSnapshot)()
+		: getSnapshot();
 
-		/**
-		 * @typedef {{ _instance: Store }} StoreRef
-		 * @type {[StoreRef, (store: StoreRef) => void]}
-		 */
-		const [{ _instance }, forceUpdate] = useState({
-			_instance: { _value: value, _getSnapshot: getSnapshot }
+	/**
+	 * @typedef {{ _instance: Store }} StoreRef
+	 * @type {[StoreRef, (store: StoreRef) => void]}
+	 */
+	const [{ _instance }, forceUpdate] = useState({
+		_instance: { _value: value, _getSnapshot: getSnapshot }
+	});
+
+	useLayoutEffect(() => {
+		_instance._value = value;
+		_instance._getSnapshot = getSnapshot;
+
+		if (didSnapshotChange(_instance)) {
+			forceUpdate({ _instance });
+		}
+	}, [subscribe, value, getSnapshot]);
+
+	useEffect(() => {
+		if (didSnapshotChange(_instance)) {
+			forceUpdate({ _instance });
+		}
+
+		return subscribe(() => {
+			if (didSnapshotChange(_instance)) {
+				// React doesn't put off what a store tells it either.
+				urgently(() => forceUpdate({ _instance }));
+			}
 		});
+	}, [subscribe]);
 
-		useLayoutEffect(() => {
-			_instance._value = value;
-			_instance._getSnapshot = getSnapshot;
-
-			if (didSnapshotChange(_instance)) {
-				forceUpdate({ _instance });
-			}
-		}, [subscribe, value, getSnapshot]);
-
-		useEffect(() => {
-			if (didSnapshotChange(_instance)) {
-				forceUpdate({ _instance });
-			}
-
-			return subscribe(() => {
-				if (didSnapshotChange(_instance)) {
-					// React doesn't put off what a store tells it either.
-					urgently(() => forceUpdate({ _instance }));
-				}
-			});
-		}, [subscribe]);
-
-		return value;
-	}
-);
+	return value;
+}
 
 /** @type {(inst: Store) => boolean} */
 function didSnapshotChange(inst) {
@@ -250,32 +251,6 @@ options.vnode = vnode => {
 	vnode.$$typeof = REACT_ELEMENT_TYPE;
 };
 
-// Only needed for react-relay and useSyncExternalStore hydration.
-function initRenderTracking(value) {
-	if (!renderTrackingInitialized) {
-		renderTrackingInitialized = true;
-
-		const oldBeforeRender = options._render;
-		options._render = vnode => {
-			if (oldBeforeRender) oldBeforeRender(vnode);
-			if (vnode._flags & MODE_HYDRATE) hydrationRoot = vnode;
-			currentComponent = vnode._component;
-			currentComponent._threw = 0;
-		};
-
-		const oldDiffed = options.diffed;
-		options.diffed = vnode => {
-			if (oldDiffed) oldDiffed(vnode);
-			const c = vnode._component;
-			if (c && c._held && !c._threw) release(c);
-			currentComponent = null;
-			if (hydrationRoot == vnode) hydrationRoot = null;
-		};
-	}
-
-	return value;
-}
-
 /**
  * Read the value of a Promise (suspending while pending) or a Context.
  * Unlike other hooks, `use` may be called conditionally.
@@ -283,31 +258,17 @@ function initRenderTracking(value) {
  * @param {(Promise<T> & { status?: string, value?: T, reason?: any }) | import('../../src/internal').PreactContext} resource
  * @returns {T}
  */
-export const use = /* @__PURE__ */ initRenderTracking(function use(resource) {
+export function use(resource) {
 	// A Context is a function without a `then`, a thenable has one.
-	if (resource.then) {
-		if (resource.status == 'fulfilled') {
-			// A held page change waits for all of the next page.
-			const before = late.size;
-			const wait = currentComponent._held && settle(resource.value);
-			if (wait) throw wait;
-			// With something late in it, it is rehearsed before it is drawn.
-			if (wait === false && !before) throw Promise.resolve();
-			return resource.value;
-		}
-		return readThenable(resource);
+	if (!resource.then) return useContext(resource);
+	if (resource.status == 'fulfilled') {
+		// A held page change waits for all of the next page.
+		const before = late.size;
+		const wait = self()._held && settle(resource.value);
+		if (wait) throw wait;
+		// With something late in it, it is rehearsed before it is drawn.
+		if (wait === false && !before) throw Promise.resolve();
 	}
-
-	const id = resource._id;
-	const provider = currentComponent._globalContext[id];
-	if (!provider) return resource._defaultValue;
-	// `use` runs on every render without hook state, while `provider.sub`
-	// wraps `componentWillUnmount` on each call — mark the component so we
-	// only subscribe it once.
-	if (!currentComponent[id]) {
-		currentComponent[id] = true;
-		provider.sub(currentComponent);
-	}
-	return provider.props.value;
-});
+	return readThenable(resource);
+}
 

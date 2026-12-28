@@ -1,4 +1,4 @@
-import { COMPONENT_DIRTY } from '../core/constants';
+import { COMPONENT_DIRTY, MODE_HYDRATE } from '../core/constants';
 import { settle } from '../core/react-nodes';
 import { options as _options } from 'preact';
 
@@ -9,6 +9,9 @@ let currentIndex;
 
 /** @type {import('./internal').Component} */
 let currentComponent;
+
+/** What is attached to the server's page as one, while it is drawn. */
+export let hydrationRoot;
 
 /** The transition being started, if any. */
 export const transition = { current: null, sync: 0 };
@@ -186,6 +189,8 @@ options._render = vnode => {
 	// Set last: an effect flushed above can render another root.
 	currentComponent = component;
 	currentIndex = 0;
+	component._threw = 0;
+	if (vnode._flags & MODE_HYDRATE) hydrationRoot = vnode;
 };
 
 /** @type {(vnode: import('./internal').VNode) => void} */
@@ -201,7 +206,9 @@ options.diffed = vnode => {
 			if (hookItem._pendingArgs) hookItem._args = hookItem._pendingArgs;
 		});
 	}
+	if (c && c._held && !c._threw) release(c);
 	currentComponent = null;
+	if (hydrationRoot == vnode) hydrationRoot = null;
 };
 
 // TODO: Improve typing of commitQueue parameter
@@ -487,13 +494,12 @@ export function useCallback(callback, args) {
  * @param {import('./internal').PreactContext} context
  */
 export function useContext(context) {
-	const provider = currentComponent.context[context._id];
-	/** @type {import('./internal').ContextHookState} */
-	const state = getHookState();
+	const id = context._id;
+	const provider = currentComponent._globalContext[id];
 	if (!provider) return context._defaultValue;
-	// This is probably not safe to convert to "!"
-	if (state._value == null) {
-		state._value = true;
+	// Every draw comes here, and `sub` wraps `componentWillUnmount`: once will do.
+	if (!currentComponent[id]) {
+		currentComponent[id] = true;
 		provider.sub(currentComponent);
 	}
 	return provider.props.value;
