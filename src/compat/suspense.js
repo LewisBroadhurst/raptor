@@ -23,17 +23,23 @@ function initSuspenseHooks() {
 			/** @type {import('./internal').Component} */
 			let component;
 			let vnode = newVNode;
+			const c = newVNode._component;
+			// The effects of this draw are off: the next one sets them up again.
+			if (c && c.__hooks) {
+				c.__hooks._pendingEffects = c._renderCallbacks = [];
+				c.__hooks._list.forEach(hook => (hook._pendingArgs = UNDEFINED));
+			}
+			const drawLater = () => {
+				// It still has its place among its siblings.
+				newVNode._original = oldVNode._original || 1;
+				const retry = () => c._parentDom && c.forceUpdate();
+				error.then(retry, retry);
+			};
 
 			// A page change that isn't ready: keep the page on screen.
-			component = newVNode._component;
-			if (component && component._held && oldVNode && oldVNode._component) {
-				const held = component;
-				held._threw = 1;
-				held._renderCallbacks = [];
-				if (held.__hooks) held.__hooks._pendingEffects = [];
-				const retry = () => held._parentDom && held.forceUpdate();
-				error.then(retry, retry);
-				return;
+			if (c && c._held && oldVNode && oldVNode._component) {
+				c._threw = 1;
+				return drawLater();
 			}
 
 			while ((vnode = vnode._parent)) {
@@ -41,7 +47,11 @@ function initSuspenseHooks() {
 					// A component that suspends before ever committing has no state
 					// worth keeping; mounted ones keep their hooks while parked.
 					if (oldVNode && !oldVNode._component)
-						newVNode._component.__hooks = UNDEFINED;
+						c.__hooks = UNDEFINED;
+					// Only the root is above it, with nothing to show meanwhile. The page
+					// stays, and so does this place: as it was, or empty if it is new.
+					if (component.props._isRoot && !(newVNode._flags & MODE_HYDRATE))
+						return drawLater();
 					// Don't call oldCatchError if we found a Suspense
 					return component._childDidSuspend(error, newVNode);
 				}

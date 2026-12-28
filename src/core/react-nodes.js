@@ -1,7 +1,6 @@
 // Turns what Next's Flight client hands over (React elements, lazy chunks and
 // built-in symbols) into vnodes, and waits for the parts still downloading.
 import { BaseComponent } from './component';
-import options from './options';
 import { createElement, createVNode, Fragment } from './create-element';
 import { SVG_NAMESPACE, VNODE_MARKER } from './constants';
 
@@ -29,20 +28,7 @@ export function hasBoundary(c) {
 }
 
 function LazyNode(props) {
-	if (!this._alone) {
-		try {
-			return read(props.l);
-		} catch (e) {
-			if (!e || !e.then || props.alone || options._busy || hasBoundary(this))
-				throw e;
-			// Nothing foresaw this: only this place stays empty, not the page.
-			this._alone = true;
-		}
-	}
-	return createVNode(builtins['react.suspense'], {
-		fallback: null,
-		children: createVNode(LazyNode, { l: props.l, alone: true })
-	});
+	return read(props.l);
 }
 
 /** A promise's value, or throws: itself while pending, its error if it failed. */
