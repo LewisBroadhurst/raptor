@@ -11,6 +11,8 @@ import { Fragment } from './create-element';
 import { commitRoot, diff } from './diff/index';
 import { begin, flush, move } from './diff/later';
 import options from './options';
+import { late } from './react-nodes';
+import { settleUpdate } from './rehearse';
 import { assign } from './util';
 
 /**
@@ -185,6 +187,15 @@ function commitAll(done) {
 	if (done[0]) commitRoot(queue, done[0][1], refs);
 }
 
+/** Whether `c` would now show data that isn't here. It changes once that is. */
+function waits(c) {
+	const wait = late.size && settleUpdate(c);
+	if (!wait) return;
+	c._bits &= ~COMPONENT_DIRTY;
+	wait.then(() => again(c));
+	return true;
+}
+
 /** Flush the render queue by rerendering all queued components */
 function process() {
 	// Updates wait for the page to be attached. Input finishes that first.
@@ -241,7 +252,8 @@ function process() {
 				c &&
 				c._bits & COMPONENT_DIRTY &&
 				(parentDom = c._parentDom) &&
-				clear(c)
+				clear(c) &&
+				!waits(c)
 			) {
 				oldVNode = c._vnode;
 				oldDom = oldVNode._dom;

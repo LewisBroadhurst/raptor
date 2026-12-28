@@ -1,6 +1,7 @@
 // Runs each of Next's features on the same site with React and with Raptor. Both must do the same.
+import http from 'node:http';
 import { expect, test } from '@playwright/test';
-import { ORIGINS } from './sites.mjs';
+import { KINDS, ORIGINS } from './sites.mjs';
 
 // name: [address, what to do and report, when to start, browser options]
 const TRIES = {
@@ -61,16 +62,87 @@ const TRIES = {
  'loading screens leave no pages waiting for ever': ['/', async (p) => { await p.addInitScript(() => { const { then } = Promise.prototype; window.__waits = new Map(); Promise.prototype.then = function (...a) { if (!window.__waits.has(this)) { const end = () => window.__waits.set(this, NaN); then.call(this, end, end); } window.__waits.set(this, (window.__waits.get(this) ?? 0) + 1); return then.apply(this, a); }; }); await p.route(/\/slow\?/, async (r) => (r.request().headers()['next-router-prefetch'] || r.request().headers()['next-router-segment-prefetch'] ? r.continue() : r.fulfill({ response: await r.fetch() }))); await p.reload(); await p.waitForTimeout(300); for (let i = 0; i < 3; i++) { await p.click('#to-slow'); await p.waitForSelector('#loading', { timeout: 900 }); await p.waitForSelector('h1:text("Slow")'); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); } return p.evaluate(() => `kept waiting by all three: ${[...window.__waits.values()].filter((n) => n >= 3).length}`); }],
  'slow page with no loading.js, under two layouts': ['/deep/one', async (p) => { await p.click('#layout-count'); await p.evaluate(() => { window.__seen = []; new MutationObserver(() => { const t = document.querySelector('h1')?.textContent ?? 'nothing'; if (window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document, { childList: true, subtree: true }); }); await p.click('#to-far'); await p.waitForTimeout(500); const during = await p.locator('h1').allTextContents(); await p.waitForSelector('h1:text("Far")'); return `${during} ${await p.evaluate(() => window.__seen.at(-1))} ${await p.textContent('#layout-count')} ${await p.locator('h1').count()} ${await p.evaluate(() => window.__seen.includes('nothing'))}`; }],
  'leaving while the next page\'s code loads': ['/', async (p) => { const own = await (await p.request.get(p.url())).text(); await p.route(/\/_next\/static\/chunks\/.*\.js/, async (r) => { if (!own.includes(new URL(r.request().url()).pathname)) await new Promise((q) => setTimeout(q, 1000)); await r.continue().catch(() => {}); }); await p.reload(); await p.waitForTimeout(300); await p.click('#to-search'); await p.waitForTimeout(200); await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(1300); return `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`; }],
+ 'pages are fetched ahead a few at a time, and not those scrolled past': ['/many', async (p) => { const asked = new Set(); const held = []; let hold = true; await p.route(/_rsc/, (r) => { const h = r.request().headers(); const ahead = h['next-router-prefetch'] || h['next-router-segment-prefetch']; if (ahead) asked.add(new URL(r.request().url()).pathname); if (ahead && hold) held.push(r); else r.continue(); }); await p.reload(); await p.waitForTimeout(700); const o = `${asked.size < 10 ? "a few" : asked.size} at once`; await p.evaluate(() => scrollTo(0, 3000)); await p.waitForTimeout(200); await p.evaluate(() => scrollTo(0, 6000)); await p.waitForTimeout(200); await p.click('#many-59'); await p.waitForSelector('h1:text("Post")'); hold = false; for (const r of held) r.continue().catch(() => {}); await p.evaluate(() => scrollTo(0, 0)); for (let i = 0; i < 40 && !asked.has('/shop'); i++) await p.waitForTimeout(100); return `${o} ${asked.has('/posts/30') ? 'one scrolled past was fetched' : 'none scrolled past'}, the rest later ${asked.has('/shop')}`; }],
  'pages the server draws are not drawn before a click': ['/a', async (p) => { const drawn = []; p.on('request', (r) => { const h = r.headers(); if (h.rsc && !h['next-router-prefetch']) drawn.push(new URL(r.url()).pathname); }); await p.goto(new URL('/libs', p.url()).href); await p.waitForTimeout(1000); await p.hover('#to-drawn'); await p.waitForTimeout(300); const o = [drawn.splice(0)]; await p.click('#to-drawn'); await p.waitForSelector('h1:text("Slow")'); return JSON.stringify([...o, drawn.filter((x) => x === '/slow')]); }],
  'a link to a page that redirects': ['/libs', async (p) => { await p.click('#layout-count'); await p.click('#to-moved'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(300); const o = [new URL(p.url()).pathname, await p.locator('h1').allTextContents(), await p.textContent('#layout-count')]; await p.goBack(); await p.waitForTimeout(500); return [...o, new URL(p.url()).pathname, await p.locator('h1').allTextContents()].join(' '); }],
  'React.Children': ['/libs', async (p) => { await p.waitForSelector('#kids:not(:empty)'); return p.textContent('#kids'); }],
  'a list drawn into a library\'s own document': ['/libs', async (p) => { for (let i = 0; i < 5; i++) { await p.click('#order'); await p.waitForTimeout(100); } return p.textContent('#orders'); }],
  'a context changes the page before effects run': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#panel').evaluate((x) => `${x.getAttribute('hidden')} ${x.title} ${x.seen}`)); await p.click('#fold'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'rows that measure themselves before they move': ['/libs', async (p) => { const o = []; for (let i = 0; i < 6; i++) { await p.click('#reorder'); await p.waitForTimeout(100); o.push(await p.locator('#rows').evaluate((x) => `${x.seen.toSorted()} > ${x.innerText.replace(/\s/g, '')}`)); } return o.join('\n'); }],
+ 'a long list whose keys change': ['/libs', async (p) => { for (let i = 0; i < 2; i++) { await p.click('#relist'); await p.waitForTimeout(100); } return p.textContent('#relisted'); }],
  'a scroll never waits for a handler': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.locator('#swipe').evaluate((x) => `${['wheel', 'touchstart', 'touchmove', 'touchend'].map((type) => { const event = new Event(type, { bubbles: true, cancelable: true }); x.dispatchEvent(event); return event.defaultPrevented; })} ${x.seen.splice(0)}`)); await p.click('#swap'); await p.waitForTimeout(100); } return o.join(' | '); }],
  'an element passed on by a server component': ['/libs', async (p) => { await p.waitForSelector('#late'); await p.waitForTimeout(300); const o = await p.locator('#handed').evaluate((x) => `${x.innerText} ${[...x.children].map((y) => y.outerHTML)}`); await p.click('#passed'); await p.waitForSelector('h1:text("A")'); return o; }],
  'props with one-letter names': ['/libs', async (p) => { const o = []; for (let i = 0; i < 3; i++) { o.push(await p.textContent('#short')); await p.click('#short'); await p.waitForTimeout(100); } return o.join(' | '); }],
 };
+
+// Data a component is given and doesn't show, such as what is in a closed drawer, holds up nothing.
+// It is late until we ask for /late/open, so none of this depends on how fast anything is.
+const late = (p, id) => p.request.get(new URL(`/late/open?id=${id}`, p.url()).href);
+const texts = async (p, ...all) => { const o = []; for (const x of all) o.push(await p.textContent(x)); return o.join(' '); };
+const counts = async (p, ...all) => { for (const x of all) { await p.click(x); await expect(p.locator(x)).toHaveText('1', { timeout: 4000 }); } return texts(p, ...all); };
+const start = (kind, link) => async (p) => {
+  const id = `${kind}-${Math.random()}`;
+  const to = `/late/${kind}?id=${id}`;
+  if (link) await p.evaluate((x) => window.next.router.push(x), to);
+  else {
+    // Safari can put off scripts that are here before it has painted until all of the page is, with React too.
+    let release;
+    const painted = new Promise((done) => { release = done; });
+    await p.route(/\/_next\/static\/.*\.js/, async (r) => { await painted; await r.continue(); });
+    await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
+    await p.waitForFunction(() => performance.getEntriesByType('paint').length);
+    release();
+    // A press from before the scripts are here is lost, with React too.
+    await p.waitForFunction(() => [...document.querySelectorAll('button')].every((x) => Object.keys(x).some((k) => k.startsWith('__reactProps$'))));
+  }
+  return id;
+};
+const LATE = {
+ 'late data nobody sees': async (p, open) => { const id = await open(p); const o = [await counts(p, '#layout-count', '#add', '#after')]; await late(p, id); await p.waitForTimeout(300); await p.click('#open'); o.push(await counts(p, '#cart-count'), await texts(p, '#layout-count', '#add', '#after')); return o.join(' | '); },
+ 'opening a drawer before its data is here': async (p, open) => { const id = await open(p); const o = [await counts(p, '#add')]; await p.click('#open'); await p.waitForTimeout(300); o.push(await p.locator('aside').count(), await texts(p, 'h1', '#open')); await late(p, id); o.push(await counts(p, '#cart-count'), await texts(p, '#add', '#open')); return o.join(' | '); },
+ 'a dialog opened through a context before its data is here': async (p, open) => { const id = await open(p); await p.click('#open'); await p.waitForTimeout(300); const o = [await p.locator('#overlay').count(), await p.locator('aside').count()]; await late(p, id); o.push(await counts(p, '#cart-count'), await p.locator('#overlay').count()); return o.join(' | '); },
+ 'a fallback above a drawer opened early': async (p, open) => { const id = await open(p); const o = [await counts(p, '#add')]; await p.click('#open'); await p.waitForSelector('#wait'); o.push(await p.isVisible('#add'), await counts(p, '#after')); await late(p, id); o.push(await counts(p, '#cart-count'), await texts(p, '#add')); return o.join(' | '); },
+ 'what shows until the browser is ready stays until the data is here': async (p, open) => { const id = await open(p); const o = []; await p.waitForSelector('#skeleton'); await p.waitForTimeout(300); o.push(await p.locator('#skeleton').count(), await p.locator('#ready').count()); await late(p, id); o.push(await counts(p, '#cart-count'), await p.locator('#skeleton').count()); return o.join(' | '); },
+};
+const KIND = ['inside', 'drawer', 'dialog', 'boundary', 'ready'];
+Object.entries(LATE).forEach(([name, act], i) => {
+  TRIES[`${name}, first load`] = ['/a', (p) => act(p, start(KIND[i], false))];
+  TRIES[`${name}, after a link`] = ['/a', (p) => act(p, start(KIND[i], true))];
+});
+TRIES['a page waits for late data it shows'] = ['/a', async (p) => { const id = await start('drawn', true)(p); const o = []; for (const x of ['', '-2']) { await p.waitForTimeout(400); o.push(await p.textContent('h1')); await late(p, id + x); } await p.waitForSelector('#frame'); const o2 = await counts(p, '#add', '#cart-count', '#second-count', '#after'); return [...o, o2, await p.locator('#frame').innerText(), await p.evaluate(() => window.__log.join())].join(' | '); }];
+// The page and its data are here, but for the data of one thing in it that shows: that comes last.
+TRIES['HTML before the data it shows'] = ['/a', async (p) => {
+  const id = Math.random();
+  const { port } = new URL(p.url());
+  let release;
+  const released = new Promise((done) => { release = done; });
+  const proxy = http.createServer((request, response) => http.get({ port, path: request.url, headers: { ...request.headers, 'accept-encoding': 'identity' } }, async (from) => {
+    response.writeHead(from.statusCode, from.headers);
+    for await (const chunk of from) {
+      const text = `${chunk}`;
+      const at = request.url.startsWith('/late/drawn') ? text.indexOf('\\"id\\":\\"second\\"') : -1;
+      const cut = at < 0 ? text.length : text.lastIndexOf('<script', at);
+      response.write(text.slice(0, cut));
+      if (at < 0) continue;
+      await released;
+      response.write(text.slice(cut));
+    }
+    response.end();
+  }));
+  await new Promise((done) => proxy.listen(0, done));
+  setTimeout(() => late(p, id), 300);
+  setTimeout(() => late(p, `${id}-2`), 600);
+  await p.goto(`http://localhost:${proxy.address().port}/late/drawn?id=${id}`, { waitUntil: 'commit' });
+  await p.waitForSelector('#last');
+  await p.waitForTimeout(600);
+  const o = [await p.evaluate(() => `${window.__log}`), await p.locator('#frame').innerText()];
+  release();
+  await p.waitForFunction(() => window.__log);
+  o.push(await counts(p, '#add', '#cart-count', '#second-count', '#after'), await p.locator('#frame').innerText(), await p.evaluate(() => `${window.__log} ${document.querySelector('label').htmlFor === document.querySelector('input').id}`));
+  proxy.closeAllConnections();
+  proxy.close();
+  return o.join(' | ');
+}];
 
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
 const MISSING = ['View transitions'];
@@ -78,7 +150,7 @@ const MISSING = ['View transitions'];
 for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries(TRIES)) {
   test(name, async ({ browser }) => {
     test.fail(MISSING.includes(name));
-    const [react, raptor] = await Promise.all(ORIGINS.map(async (origin) => {
+    const tried = await Promise.allSettled(ORIGINS.map(async (origin) => {
       const context = await browser.newContext(options);
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
@@ -90,6 +162,10 @@ for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries
       await context.close();
       return { result, errors };
     }));
+    // Which of the two could not finish, or both: then the browser or the page is the reason.
+    const stuck = tried.flatMap(({ reason }, i) => (reason ? [`${KINDS[i]}: ${reason.message}`] : []));
+    if (stuck.length) throw new Error(`Could not finish with ${stuck.join('\n\n')}`, { cause: tried.find((t) => t.reason).reason });
+    const [react, raptor] = tried.map((t) => t.value);
     expect(raptor.result, 'Raptor does what React does').toBe(react.result);
     expect(raptor.errors.length, `errors in Raptor: ${raptor.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
   });

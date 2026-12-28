@@ -23,7 +23,8 @@ import options from '../options';
 import { assign, isOnly, removeNode, slice } from '../util';
 import { diffChildren } from './children';
 import { defer, watch } from './later';
-import { besideHtml, fromServer, isPart, needsCode, settle, ToBody } from '../react-nodes';
+import { besideHtml, fromServer, isPart, needsCode, ToBody } from '../react-nodes';
+import { settleDrawn } from '../rehearse';
 import { setProperty } from './props';
 
 /**
@@ -132,7 +133,7 @@ export function diff(
 				oldDom = inner[0] || rangeStop;
 			}
 		}
-		if (isHydrating && !wait) wait = settle(newVNode.props.children, true);
+		if (isHydrating && !wait) wait = settleDrawn(newVNode.props.children, globalContext);
 	}
 
 	outer: if (typeof newType == 'function') {
@@ -266,8 +267,8 @@ export function diff(
 
 					// Skip over the retained subtree without traversing it; the
 					// `result` branch in diffChildren picks this up as the next
-					// oldDom.
-					oldDom = getDomSibling(oldVNode);
+					// oldDom. If it drew nothing, oldDom is still right.
+					if (oldVNode._dom) oldDom = getDomSibling(oldVNode);
 
 					break outer;
 				}
@@ -814,7 +815,7 @@ function diffElementNodes(
 							p.refs
 						),
 					needsCode(newChildren),
-					() => settle(newChildren, true)
+					() => settleDrawn(newChildren, globalContext)
 				);
 				i = NULL;
 			} else if (isHydrating && attaching() && spent()) {
@@ -1043,6 +1044,6 @@ const remove = node => {
 };
 
 /** The `.render()` method for a PFC backing instance. */
-function doRender(props, state, context) {
+export function doRender(props, state, context) {
 	return this.constructor(props, context);
 }

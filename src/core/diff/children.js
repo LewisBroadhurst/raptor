@@ -196,6 +196,9 @@ function constructNewChildrenArray(
 
 	let skew = 0;
 
+	looked = 0;
+	byKey = NULL;
+
 	/** Whether any matched child was found far from its skewed index, i.e. a
 	 * real reorder happened and we need to compute the minimal set of moves. */
 	let moved = 0;
@@ -394,7 +397,7 @@ function constructNewChildrenArray(
 		for (i = 0; i < oldChildrenLength; i++) {
 			oldVNode = oldChildren[i];
 			if (oldVNode && !(oldVNode._flags & MATCHED)) {
-				if (oldVNode._dom == oldDom) {
+				if (oldDom && oldVNode._dom == oldDom) {
 					oldDom = getDomSibling(oldVNode);
 				}
 
@@ -470,6 +473,20 @@ function insert(parentVNode, oldDom, parentDom, isMounting) {
 	return oldDom;
 }
 
+/** How many old children the searches in the current list have looked at. */
+let looked = 0;
+
+/** @type {Map<string, number>} Where each key is among the old children of the
+ * current list, or -1 for a key that is there twice. */
+let byKey;
+
+/** Whether an old child is still free and can become this new one. */
+const fits = (oldVNode, key, type) =>
+	oldVNode &&
+	!(oldVNode._flags & MATCHED) &&
+	key == oldVNode.key &&
+	sameType(oldVNode.type, type);
+
 /**
  * @param {VNode} childVNode
  * @param {VNode[]} oldChildren
@@ -512,25 +529,27 @@ function findMatchingIndex(
 		return skewedIndex;
 	} else if (shouldSearch) {
 		let x;
+		// Once searching has cost a whole pass over the list, look keys up instead.
+		if (key != NULL && looked > oldChildren.length) {
+			if (!byKey) {
+				byKey = new Map();
+				oldChildren.forEach((vnode, i) => {
+					const name = vnode && String(vnode.key);
+					byKey.set(name, byKey.has(name) ? -1 : i);
+				});
+			}
+			x = byKey.get(String(key));
+			if (x === UNDEFINED) return -1;
+			// The nearest of several children with the same key wins: search for it.
+			if (~x) return fits(oldChildren[x], key, type) ? x : -1;
+		}
 		for (x = skewedIndex - 1; x >= 0; x--) {
-			oldVNode = oldChildren[x];
-			if (
-				oldVNode &&
-				!(oldVNode._flags & MATCHED) &&
-				key == oldVNode.key &&
-				sameType(oldVNode.type, type)
-			)
-				return x;
+			looked++;
+			if (fits(oldChildren[x], key, type)) return x;
 		}
 		for (x = skewedIndex + 1; x < oldChildren.length; x++) {
-			oldVNode = oldChildren[x];
-			if (
-				oldVNode &&
-				!(oldVNode._flags & MATCHED) &&
-				key == oldVNode.key &&
-				sameType(oldVNode.type, type)
-			)
-				return x;
+			looked++;
+			if (fits(oldChildren[x], key, type)) return x;
 		}
 	}
 
