@@ -146,6 +146,112 @@ TRIES['HTML before the data it shows'] = ['/a', async (p) => {
   return o.join(' | ');
 }];
 
+// Once an action or a refresh has changed what pages show, one kept from before must not come back. A mark says when it was drawn.
+const drawn = (p, id) => p.evaluate((x) => document.getElementById(x)?.dataset.drawn, id);
+const redraw = async (p, press, id = 'page') => { const was = await drawn(p, id); await p.click(press); await p.waitForFunction(([x, y]) => document.getElementById(x)?.dataset.drawn !== y, [id, was]); };
+const heading = (p, text) => p.waitForSelector(`h1:text-is("${text}")`);
+const asked = (p) => { const all = []; p.on('request', (r) => { const h = r.headers(); if (r.isNavigationRequest() || (h.rsc && !h['next-router-prefetch'] && !h['next-router-segment-prefetch'])) all.push(new URL(r.url()).pathname); }); return all; };
+for (const kind of ['set-all', 'all', 'path', 'page', 'update', 'server', 'set', 'delete', 'refresh']) TRIES[`Back after a change: ${kind}`] = ['/left/1', async (p) => {
+  const o = [];
+  await p.click('#left-count');
+  const was = await drawn(p, 'page');
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  await p.click('#right-count');
+  await redraw(p, `#do-${kind}`);
+  o.push(await texts(p, '#right-count'));
+  await p.goBack();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page', '#left-count'), await drawn(p, 'page') !== was);
+  await p.click('#left-2');
+  await heading(p, 'Left 2');
+  o.push(await texts(p, '#left', '#page'));
+  await p.goBack();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page'));
+  return o.join(' | ');
+}];
+for (const kind of ['nothing', 'tag']) TRIES[`Back asks for nothing when nothing has changed: ${kind}`] = ['/left/1', async (p) => {
+  await p.evaluate(() => scrollTo(0, 2700));
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  const answered = p.waitForResponse((r) => r.request().method() === 'POST');
+  await p.click(`#do-${kind}`);
+  await (await answered).finished();
+  await p.waitForTimeout(300);
+  const all = asked(p);
+  await p.goBack();
+  await heading(p, 'Left 1');
+  const o = [await p.evaluate(() => scrollY > 1500)];
+  await p.goForward();
+  await heading(p, 'Right 1');
+  await p.waitForTimeout(300);
+  return `${o} ${all.length} asked for`;
+}];
+TRIES['Back after a change asks once, and shows the page before until the answer is here'] = ['/left/1', async (p) => {
+  await p.click('#right-1');
+  await heading(p, 'Right 1');
+  await redraw(p, '#do-set-all');
+  const all = asked(p);
+  let release;
+  const released = new Promise((done) => { release = done; });
+  await p.route(/\/left\/1/, async (r) => { await released; await r.continue(); });
+  const request = p.waitForRequest(/\/left\/1/);
+  await p.goBack({ waitUntil: 'commit' });
+  await request;
+  await p.waitForTimeout(300);
+  const o = [new URL(p.url()).pathname, await texts(p, 'h1', '#right')];
+  release();
+  await heading(p, 'Left 1');
+  o.push(await texts(p, '#left', '#page'));
+  await p.goForward();
+  await heading(p, 'Right 1');
+  await p.goBack();
+  await heading(p, 'Left 1');
+  await p.waitForTimeout(300);
+  return [...o, all.filter((x) => x === '/left/1').length, all.includes('/right/1')].join(' | ');
+}];
+TRIES['a link right after a change'] = ['/right/1', async (p) => {
+  await p.route(/\/right\/1/, async (r) => { if (r.request().method() === 'POST') await r.continue(); }); // The page on screen is not drawn again in time.
+  const answered = p.waitForResponse((r) => r.request().method() === 'POST');
+  await p.click('#do-set-all');
+  await (await answered).finished();
+  await p.waitForTimeout(300);
+  await p.click('#right-count');
+  await p.click('#right-2');
+  await heading(p, 'Right 2');
+  return texts(p, '#right', '#page', '#right-count');
+}];
+TRIES['parallel routes after a change'] = ['/sides', async (p) => {
+  await p.click('#sides-in');
+  await heading(p, 'Sides in');
+  await redraw(p, '#do-set-all');
+  const o = [await texts(p, '#page', '#side')];
+  await p.goBack();
+  await heading(p, 'Sides');
+  o.push(await texts(p, '#page', '#side'));
+  await redraw(p, '#do-refresh');
+  await p.goForward();
+  await heading(p, 'Sides in');
+  o.push(await texts(p, '#page', '#side'));
+  return o.join(' | ');
+}];
+TRIES['a photo over a list after a change'] = ['/pics', async (p) => {
+  const look = async () => `${await p.locator('h1').allTextContents()} ${await texts(p, '#page')} ${await p.locator('#in-pic').allTextContents()}`;
+  await p.click('#pic');
+  await p.waitForSelector('#in-pic');
+  await redraw(p, '#do-set-all');
+  const o = [await look()];
+  await p.goBack();
+  await p.waitForSelector('#in-pic', { state: 'detached' });
+  o.push(await look());
+  await redraw(p, '#do-refresh');
+  await p.goForward();
+  await p.waitForFunction(() => location.pathname === '/pics/1' && (document.querySelector('#in-pic') || document.querySelector('h1').textContent === 'Pic'));
+  o.push(await look());
+  return o.join(' | ');
+}];
+
 // What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
 const MISSING = ['View transitions'];
 
