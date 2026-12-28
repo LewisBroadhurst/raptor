@@ -77,7 +77,16 @@ const counts = async (p, ...all) => { for (const x of all) { await p.click(x); a
 const start = (kind, link) => async (p) => {
   const id = `${kind}-${Math.random()}`;
   const to = `/late/${kind}?id=${id}`;
-  if (link) await p.evaluate((x) => window.next.router.push(x), to); else await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
+  if (link) await p.evaluate((x) => window.next.router.push(x), to);
+  else {
+    // Safari can put off scripts that are here before it has painted until all of the page is, with React too.
+    let release;
+    const painted = new Promise((done) => { release = done; });
+    await p.route(/\/_next\/static\/.*\.js/, async (r) => { await painted; await r.continue(); });
+    await p.goto(new URL(to, p.url()).href, { waitUntil: 'commit' });
+    await p.waitForFunction(() => performance.getEntriesByType('paint').length);
+    release();
+  }
   return id;
 };
 const LATE = {
