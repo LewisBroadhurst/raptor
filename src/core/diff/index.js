@@ -200,25 +200,14 @@ export function diff(
 
 			// Invoke pre-render lifecycle methods
 			if (!oldVNode._component) {
-				if (
-					isClassComponent &&
-					!newType.getDerivedStateFromProps &&
-					c.componentWillMount
-				) {
-					c.componentWillMount();
-				}
+				if (isClassComponent) callOld(c, 'componentWillMount');
 
 				if (isClassComponent && c.componentDidMount) {
 					c._renderCallbacks.push(c.componentDidMount);
 				}
 			} else {
-				if (
-					newProps !== oldProps &&
-					isClassComponent &&
-					!newType.getDerivedStateFromProps &&
-					c.componentWillReceiveProps
-				) {
-					c.componentWillReceiveProps(newProps, componentContext);
+				if (isClassComponent && newProps !== oldProps) {
+					callOld(c, 'componentWillReceiveProps', newProps, componentContext);
 				}
 
 				if (
@@ -264,8 +253,8 @@ export function diff(
 					break outer;
 				}
 
-				if (c.componentWillUpdate) {
-					c.componentWillUpdate(newProps, c._nextState, componentContext);
+				if (isClassComponent) {
+					callOld(c, 'componentWillUpdate', newProps, c._nextState, componentContext);
 				}
 
 				if (isClassComponent && c.componentDidUpdate) {
@@ -500,6 +489,13 @@ export function diff(
 	if ((tmp = options.diffed)) tmp(newVNode);
 
 	return oldDom;
+}
+
+/** Calls an old lifecycle by either of its names. As in React, not beside the new ones. */
+function callOld(c, name, ...args) {
+	if (c.constructor.getDerivedStateFromProps || c.getSnapshotBeforeUpdate) return;
+	if (c[name]) c[name](...args);
+	if (c['UNSAFE_' + name]) c['UNSAFE_' + name](...args);
 }
 
 /**
