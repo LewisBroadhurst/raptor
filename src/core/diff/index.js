@@ -82,7 +82,7 @@ export function diff(
 	// If the previous diff bailed out, resume creating/hydrating into the DOM
 	// that was kept while suspended (server-rendered, or already in the
 	// container we rendered into). `tmp` holds the stored excess node until the
-	// options._diff call below.
+	// range is claimed below.
 	if (
 		oldVNode._flags & MODE_SUSPENDED &&
 		// @ts-expect-error This is MODE_HYDRATE or 0
@@ -101,8 +101,6 @@ export function diff(
 		}
 		oldDom = excessDomChildren[0] || oldDom;
 	}
-
-	if ((tmp = options._diff)) tmp(newVNode);
 
 	// A Suspense boundary claims the range React's server marked for it.
 	let rangeStop, wait;
@@ -688,8 +686,6 @@ function diffElementNodes(
 		// we are creating a new node, so we can assume this is a new subtree (in
 		// case we are hydrating), this deopts the hydrate
 		if (isHydrating) {
-			if (options._hydrationMismatch)
-				options._hydrationMismatch(newVNode, excessDomChildren);
 			isHydrating = false;
 		}
 		// we created a new parent, so none of the previously attached children can be reused:

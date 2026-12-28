@@ -132,9 +132,6 @@ function drawLate(group) {
 	finish(all);
 }
 
-/** @type {number} */
-let currentHook = 0;
-
 /** @type {Array<import('./internal').Component>} */
 let afterPaintEffects = [];
 
@@ -152,26 +149,18 @@ let unmountCleanups = [];
 // Cast to use internal Options type
 const options = /** @type {import('./internal').Options} */ (_options);
 
-let oldBeforeRender = options._render;
-let oldAfterDiff = options.diffed;
-let oldCommit = options._commit;
-let oldBeforeUnmount = options.unmount;
-
 // We take the minimum timeout for requestAnimationFrame to ensure that
 // the callback is invoked after the next frame. 35ms is based on a 30hz
 // refresh rate, which is the minimum rate for a smooth user experience.
 const RAF_TIMEOUT = 35;
 // Longer than a slow phone takes to draw "pending". For hidden tabs, which have no frames.
 export const LATE_TIMEOUT = 250;
-let prevRaf;
 
 // As in React, effects left from the last update run before the next one starts.
 options._flushEffects = flushAfterPaintEffects;
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options._render = vnode => {
-	if (oldBeforeRender) oldBeforeRender(vnode);
-
 	const component = vnode._component;
 	const hooks = component.__hooks;
 	if (hooks) {
@@ -201,8 +190,6 @@ options._render = vnode => {
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options.diffed = vnode => {
-	if (oldAfterDiff) oldAfterDiff(vnode);
-
 	const c = vnode._component;
 	if (c && c.__hooks) {
 		// Those of a part being attached come once all of it is.
@@ -227,8 +214,6 @@ options._commit = (vnode, commitQueue) => {
 		part.effects.forEach(c => afterPaint(afterPaintEffects.push(c)));
 		part.effects = null;
 	}
-
-	if (oldCommit) oldCommit(vnode, commitQueue);
 };
 
 /** Insertion effects run first, everywhere, then layout effects. */
@@ -254,8 +239,6 @@ function runEffects(commitQueue, early) {
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options.unmount = vnode => {
-	if (oldBeforeUnmount) oldBeforeUnmount(vnode);
-
 	const c = vnode._component;
 	if (c) release(c);
 	if (c && c.__hooks) {
@@ -293,15 +276,10 @@ options.unmount = vnode => {
 
 /**
  * Get the state of the next hook of the currentComponent
- * @param {number} type The type of the hook to get
  * @returns {any}
  */
-function getHookState(type) {
+function getHookState() {
 	const index = currentIndex++;
-	if (options._hook) {
-		options._hook(currentComponent, index, currentHook || type);
-	}
-	currentHook = 0;
 
 	// Largely inspired by:
 	// * https://github.com/michael-klein/funcy.js/blob/f6be73468e6ec46b0ff5aa3cc4c9baf72a29025a/src/hooks/core_hooks.mjs
@@ -324,7 +302,6 @@ function getHookState(type) {
  * @returns {[S, (state: S) => void]}
  */
 export function useState(initialState) {
-	currentHook = 1;
 	return useReducer(invokeOrReturn, initialState);
 }
 
@@ -338,7 +315,7 @@ export function useState(initialState) {
  */
 export function useReducer(reducer, initialState, init) {
 	/** @type {import('./internal').ReducerHookState} */
-	const hookState = getHookState(2);
+	const hookState = getHookState();
 	hookState._reducer = reducer;
 	if (!hookState._component) {
 		hookState._value = [
@@ -416,7 +393,7 @@ function createHookScu(prevScu) {
  */
 export function useEffect(callback, args) {
 	/** @type {import('./internal').EffectHookState} */
-	const state = getHookState(3);
+	const state = getHookState();
 	if (!options._skipEffects && argsChanged(state._args, args)) {
 		state._passive = true;
 		state._value = callback;
@@ -438,7 +415,7 @@ export const useInsertionEffect = (callback, args) => addEffect(callback, args, 
 
 function addEffect(callback, args, early) {
 	/** @type {import('./internal').EffectHookState} */
-	const state = getHookState(4);
+	const state = getHookState();
 	if (!options._skipEffects && argsChanged(state._args, args)) {
 		state._passive = false;
 		state._early = early;
@@ -453,7 +430,6 @@ function addEffect(callback, args, early) {
 
 /** @type {(initialValue: unknown) => unknown} */
 export function useRef(initialValue) {
-	currentHook = 5;
 	return useMemo(() => ({ current: initialValue }), []);
 }
 
@@ -464,7 +440,6 @@ export function useRef(initialValue) {
  * @returns {void}
  */
 export function useImperativeHandle(ref, createHandle, args) {
-	currentHook = 6;
 	useLayoutEffect(
 		() => {
 			if (typeof ref == 'function') {
@@ -490,7 +465,7 @@ export function useImperativeHandle(ref, createHandle, args) {
  */
 export function useMemo(factory, args) {
 	/** @type {import('./internal').MemoHookState<T>} */
-	const state = getHookState(7);
+	const state = getHookState();
 	if (argsChanged(state._args, args)) {
 		state._value = factory();
 		state._args = args;
@@ -505,7 +480,6 @@ export function useMemo(factory, args) {
  * @returns {() => void}
  */
 export function useCallback(callback, args) {
-	currentHook = 8;
 	return useMemo(() => callback, args);
 }
 
@@ -514,15 +488,8 @@ export function useCallback(callback, args) {
  */
 export function useContext(context) {
 	const provider = currentComponent.context[context._id];
-	// We could skip this call here, but than we'd not call
-	// `options._hook`. We need to do that in order to make
-	// the devtools aware of this hook.
 	/** @type {import('./internal').ContextHookState} */
-	const state = getHookState(9);
-	// The devtools needs access to the context object to
-	// be able to pull of the default value when no provider
-	// is present in the tree.
-	state._context = context;
+	const state = getHookState();
 	if (!provider) return context._defaultValue;
 	// This is probably not safe to convert to "!"
 	if (state._value == null) {
@@ -532,17 +499,8 @@ export function useContext(context) {
 	return provider.props.value;
 }
 
-/**
- * Display a custom label for a custom hook for the devtools panel
- * @type {<T>(value: T, cb?: (value: T) => string | number) => void}
- */
-export function useDebugValue(value, formatter) {
-	if (options.useDebugValue) {
-		options.useDebugValue(
-			formatter ? formatter(value) : /** @type {any}*/ (value)
-		);
-	}
-}
+/** A label for React's devtools, which can't read Raptor. */
+export function useDebugValue() {}
 
 let rootId = 0;
 
@@ -561,7 +519,7 @@ export function finish(t) {
 /** @type {() => string} */
 export function useId() {
 	/** @type {import('./internal').IdHookState} */
-	const state = getHookState(11);
+	const state = getHookState();
 	/** @type {import('./internal').VNode} */
 	let vnode = currentComponent._vnode;
 	// Ids come from the nearest Suspense boundary, else the root. Masks live on
@@ -635,8 +593,6 @@ function flushAfterPaintEffects() {
 	} while (unmountCleanups.length || afterPaintEffects.length);
 }
 
-let HAS_RAF = typeof requestAnimationFrame == 'function';
-
 /**
  * Schedule a callback to be invoked after the browser has a chance to paint a new frame.
  * Do this by combining requestAnimationFrame (rAF) + setTimeout to invoke a callback after
@@ -651,27 +607,21 @@ let HAS_RAF = typeof requestAnimationFrame == 'function';
 export function afterNextFrame(callback, wait = RAF_TIMEOUT) {
 	const done = () => {
 		clearTimeout(timeout);
-		if (HAS_RAF) cancelAnimationFrame(raf);
+		cancelAnimationFrame(raf);
 		setTimeout(callback);
 	};
 	const timeout = setTimeout(done, wait);
 	// `var`: a synchronous rAF makes `done` read it before it is assigned.
-	var raf = HAS_RAF && requestAnimationFrame(done);
+	var raf = requestAnimationFrame(done);
 }
 
-// Note: if someone used options.debounceRendering = requestAnimationFrame,
-// then effects will ALWAYS run on the NEXT frame instead of the current one, incurring a ~16ms delay.
-// Perhaps this is not such a big deal.
 /**
  * Schedule afterPaintEffects flush after the browser paints
  * @param {number} newQueueLength
  * @returns {void}
  */
 function afterPaint(newQueueLength) {
-	if (newQueueLength == 1 || prevRaf != options.requestAnimationFrame) {
-		prevRaf = options.requestAnimationFrame;
-		(prevRaf || afterNextFrame)(flushAfterPaintEffects);
-	}
+	if (newQueueLength == 1) afterNextFrame(flushAfterPaintEffects);
 }
 
 /**

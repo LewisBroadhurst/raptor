@@ -2,7 +2,6 @@ import { EMPTY_OBJ, MODE_HYDRATE, NULL } from './constants';
 import { commitRoot, diff } from './diff/index';
 import { begin, flush } from './diff/later';
 import { createVNode, Fragment } from './create-element';
-import options from './options';
 import { urgently } from './component';
 import { settle } from './react-nodes';
 import { finish, part } from './slice';
@@ -15,7 +14,6 @@ import { slice } from './util';
  */
 export function render(vnode, parentDom) {
 	finish();
-	if (options._root) options._root(vnode, parentDom);
 
 	// @ts-expect-error
 	let isHydrating = vnode && vnode._flags & MODE_HYDRATE;

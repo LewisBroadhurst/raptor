@@ -1,9 +1,4 @@
-import {
-	render as preactRender,
-	hydrate as preactHydrate,
-	options,
-	Component
-} from 'preact';
+import { options, Component } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { release } from 'preact/hooks';
 import { urgently } from '../core/component';
@@ -18,7 +13,6 @@ let currentComponent, hydrationRoot, renderTrackingInitialized;
 const CAMEL_PROPS =
 	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
 const CAMEL_REPLACE = /[A-Z0-9]/g;
-const IS_DOM = typeof document < 'u';
 
 /**
  * This is taken from https://github.com/facebook/react/blob/main/packages/use-sync-external-store/src/useSyncExternalStoreShimClient.js#L84
@@ -108,37 +102,7 @@ Component.prototype.isReactComponent = true;
 	});
 });
 
-/**
- * Proxy render() since React returns a Component reference.
- * @param {import('./internal').VNode} vnode VNode tree to render
- * @param {import('./internal').PreactElement} parent DOM node to render vnode tree into
- * @param {() => void} [callback] Optional callback that will be called after rendering
- * @returns {import('./internal').Component | null} The root component reference or null
- */
-export function render(vnode, parent, callback) {
-	// React destroys any existing DOM nodes, see #1727
-	// ...but only on the first render, see #1828
-	if (parent._children == null) {
-		parent.textContent = '';
-	}
-
-	preactRender(vnode, parent);
-	if (typeof callback == 'function') callback();
-
-	return vnode ? vnode._component : null;
-}
-
-export function hydrate(vnode, parent, callback) {
-	preactHydrate(vnode, parent);
-	if (typeof callback == 'function') callback();
-
-	return vnode ? vnode._component : null;
-}
-
-let oldEventHook = options.event;
 options.event = e => {
-	if (oldEventHook) e = oldEventHook(e);
-
 	e.persist = () => {};
 	e.isPropagationStopped = function isPropagationStopped() {
 		return this.cancelBubble;
@@ -168,7 +132,7 @@ function handleDomVNode(vnode) {
 		if (
 			(i == 'value' && 'defaultValue' in props && value == null) ||
 			// Emulate React's behavior of not rendering the contents of noscript tags on the client.
-			(IS_DOM && i == 'children' && type == 'noscript') ||
+			(i == 'children' && type == 'noscript') ||
 			i.startsWith('suppress') ||
 			i == 'class' ||
 			i == 'className'
@@ -249,7 +213,6 @@ function handleDomVNode(vnode) {
 	vnode.props = normalizedProps;
 }
 
-let oldVNodeHook = options.vnode;
 options.vnode = vnode => {
 	// only normalize props on Element nodes
 	if (typeof vnode.type == 'string') {
@@ -285,8 +248,6 @@ options.vnode = vnode => {
 		});
 	}
 	vnode.$$typeof = REACT_ELEMENT_TYPE;
-
-	if (oldVNodeHook) oldVNodeHook(vnode);
 };
 
 // Only needed for react-relay and useSyncExternalStore hydration.
