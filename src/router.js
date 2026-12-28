@@ -27,7 +27,8 @@ import { onRecoverableError } from './react-client-callbacks/on-recoverable-erro
 import { onCaughtError, onUncaughtError } from './react-client-callbacks/error-boundary-callbacks';
 import { addBasePath } from './add-base-path';
 import { removeBasePath } from './remove-base-path';
-import { setCacheBustingSearchParam } from './components/router-reducer/set-cache-busting-search-param';
+import { hexHash } from '../shared/lib/hash';
+import { markedSearch } from 'raptor-mark';
 
 const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const { LayoutRouterContext, TemplateContext } = Contexts;
@@ -164,9 +165,7 @@ async function request(url, priority, from, isPrefetch) {
   const headers = { rsc: '1' };
   if (isPrefetch) headers['next-router-prefetch'] = '1';
   if (from) headers['next-url'] = from;
-  if (from || isPrefetch) {
-    await setCacheBustingSearchParam(to, headers);
-  } else to.search += `${to.search ? '&' : '?'}_rsc`;
+  to.search = await markedSearch(to.search, headers, hexHash);
   const response = await fetch(to, { headers, credentials: 'same-origin', priority });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
   // What is fetched ahead is on the line until its end, which comes after the start of the page can be read.

@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 
 const TESTED = ['16.5.0', '16.5.1', '16.5.2', '16.5.3'];
 // The same in every version above: the files of Next that Raptor stands in for.
-const KNOWN = '6ffecf299c7d9786';
+const KNOWN = '755a289c5131d34a';
 const flag = (name) => process.argv.includes(`--${name}`);
 const fail = (text) => { console.error(text); process.exit(1); };
 
@@ -74,7 +74,7 @@ const READERS = ['turbopack', 'webpack'].map((bundler) => `compiled/react-server
 /** One hash for all of Next's own files, also when Raptor is in already. */
 function fingerprint() {
   const hash = createHash('sha256');
-  for (const file of [...[...ROUTER, ...PACKED].map((f) => `esm/${f}`), ...READERS, 'client/app-index']) {
+  for (const file of [...[...ROUTER, ...PACKED].map((f) => `esm/${f}`), ...READERS, 'client/app-index', 'esm/shared/lib/router/utils/cache-busting-search-param']) {
     const target = path.join(next, 'dist', `${file}.js`);
     const original = isNexts(target) ? target : kept(target);
     hash.update(`${file}\n`).update(existsSync(original) ? readFileSync(original) : 'missing');
@@ -174,7 +174,7 @@ if (router) {
       name: 'next',
       setup(build) {
         build.onResolve({ filter: /.*/ }, ({ path: id, resolveDir, kind, namespace }) => {
-          if (id === 'raptor-router') return { path: ours };
+          if (id.startsWith('raptor-')) return { path: path.join(src, `${id.slice(7)}.js`) };
           if (kind === 'dynamic-import' || namespace === 'outside') return { path: id, external: true };
           if (!/^[./]/.test(id)) return isFirst ? { path: id, external: true } : { path: id, namespace: 'outside' };
           if (kind === 'require-call') required.push(id);

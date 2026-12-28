@@ -3,10 +3,12 @@ import { expect, test } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { DEV_PORT, KINDS, NEXT, NEXT_VERSION, RAPTOR, run, siteOf } from './sites.mjs';
+import { markedSearch } from '../src/mark.js';
 
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
@@ -100,6 +102,35 @@ test('goes on Next 16.5 and newer, and says when it is new to it', () => {
     expect(call('16.5.99')).toMatch(/^0 Next 16\.5\.99 changed files/);
   } finally {
     rmSync(site, { recursive: true, force: true });
+  }
+});
+
+test("marks a request as Next's own router does", async () => {
+  const from = createRequire(path.join(siteOf('react'), 'node_modules/next/package.json'));
+  const { setCacheBustingSearchParam } = from('./dist/client/components/router-reducer/set-cache-busting-search-param.js');
+  const { hexHash } = from('./dist/shared/lib/hash.js');
+  const real = globalThis.crypto;
+  const use = (value) => Object.defineProperty(globalThis, 'crypto', { value, configurable: true });
+  const some = (value) => (Math.random() < 0.5 ? value : undefined);
+  const searches = ['', '?', '?a=1', '?a=1&_rsc=old&b=%20', '?_rsc=old', '?_rsc', '?x&&y=é', '?q=a+b'];
+  try {
+    // Without `subtle`, as on a site that isn't on HTTPS.
+    for (const crypto of [real, {}]) {
+      use(crypto);
+      for (let i = 0; i < 2000; i++) {
+        const all = {
+          rsc: '1', 'next-router-prefetch': some('1'), 'next-router-segment-prefetch': some(`/_tree/${i}`),
+          'next-router-state-tree': some(encodeURIComponent(JSON.stringify(['é', { children: [`${Math.random()}`, {}] }]))), 'next-url': some(`/a/${Math.random()}`),
+        };
+        const headers = Object.fromEntries(Object.entries(all).filter(([, value]) => value));
+        const [theirs, ours] = [0, 1].map(() => new URL(`https://a.test/page${searches[i % searches.length]}`));
+        await setCacheBustingSearchParam(theirs, headers);
+        ours.search = await markedSearch(ours.search, headers, hexHash);
+        if (ours.href !== theirs.href) expect(ours.href, JSON.stringify(headers)).toBe(theirs.href);
+      }
+    }
+  } finally {
+    use(real);
   }
 });
 
