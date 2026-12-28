@@ -175,9 +175,8 @@ for (const kind of ['nothing', 'tag']) TRIES[`Back asks for nothing when nothing
   await p.evaluate(() => scrollTo(0, 2700));
   await p.click('#right-1');
   await heading(p, 'Right 1');
-  const answered = p.waitForResponse((r) => r.request().method() === 'POST');
   await p.click(`#do-${kind}`);
-  await (await answered).finished();
+  await p.waitForSelector(`body[data-done=${kind}]`);
   await p.waitForTimeout(300);
   const all = asked(p);
   await p.goBack();
@@ -213,9 +212,10 @@ TRIES['Back after a change asks once, and shows the page before until the answer
 }];
 TRIES['a link right after a change'] = ['/right/1', async (p) => {
   await p.route(/\/right\/1/, async (r) => { if (r.request().method() === 'POST') await r.continue(); }); // The page on screen is not drawn again in time.
-  const answered = p.waitForResponse((r) => r.request().method() === 'POST');
+  // React has the page drawn again in the action's answer. Raptor asks for it then, and the action is over once that is here.
+  const again = p.waitForRequest((r) => r.method() === 'GET' && r.headers().rsc && !r.headers()['next-router-prefetch'] && new URL(r.url()).pathname === '/right/1');
   await p.click('#do-set-all');
-  await (await answered).finished();
+  await Promise.race([again, p.waitForSelector('body[data-done=set-all]')]);
   await p.waitForTimeout(300);
   await p.click('#right-count');
   await p.click('#right-2');
