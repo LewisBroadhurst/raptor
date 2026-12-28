@@ -20,9 +20,10 @@ function setStyle(style, key, value) {
 	}
 }
 
-// Attributes React names in one word and SVG with dashes.
+// Attributes React names in one word and SVG with dashes. Of all the names React
+// knows, these and no others match.
 const DASHED =
-	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
+	/^(accent|align|arabic|baseline|cap|clip(?!PathU)|color|dominant|enable|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|mask(?!C|U)|over|paint|pointer|render|shape|sto|str|text(?!L)|trans|un|v(?!i)|w|x(?!C|l|m))[a-z]*[A-Z]/;
 
 // Set as attributes, not as properties of the element. The default of `tabIndex`
 // in browsers is `-1`, and an empty string is cast to `0` instead.
