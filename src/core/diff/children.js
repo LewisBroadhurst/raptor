@@ -1,4 +1,5 @@
 import { diff, unmount, applyRef } from './index';
+import { move, waits } from './later';
 import { createVNode, Fragment } from '../create-element';
 import {
 	EMPTY_OBJ,
@@ -88,6 +89,8 @@ export function diffChildren(
 		parentDom.nodeType == 9
 	);
 
+	const wait = !isHydrating && !excessDomChildren && waits(parentDom);
+
 	for (i = 0; i < newChildrenLength; i++) {
 		childVNode = newParentVNode._children[i];
 		if (childVNode == NULL) continue;
@@ -133,9 +136,14 @@ export function diffChildren(
 
 		firstChildDom = firstChildDom || newDom;
 
+		if (wait) {
+			// The old one may not have been put in its place yet.
+			if ((childVNode._flags | oldVNode._flags) & INSERT_VNODE)
+				move(childVNode, parentDom);
+		}
 		// A component that starts at oldDom is already in place, and its diff
 		// may have unmounted that node.
-		if (
+		else if (
 			childVNode._flags & INSERT_VNODE &&
 			(!childVNode._original ||
 				!oldDom ||
@@ -154,7 +162,7 @@ export function diffChildren(
 		if (oldVNode._parent) oldVNode._parent = oldVNode._dom = NULL;
 
 		// Clear placement and LIS flags; MATCHED only belongs to old vnodes.
-		childVNode._flags &= ~(INSERT_VNODE | LIS_CANDIDATE);
+		childVNode._flags &= ~(wait ? LIS_CANDIDATE : INSERT_VNODE | LIS_CANDIDATE);
 	}
 
 	newParentVNode._dom = firstChildDom;
