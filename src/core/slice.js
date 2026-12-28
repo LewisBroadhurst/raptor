@@ -19,6 +19,9 @@ const SLICE = SLICE_MS;
 const INPUT = 'pointerdown mousedown touchstart pointerover click keydown beforeinput input change submit focusin'.split(' ');
 
 const parts = new Set();
+// Those of them that can be attached now.
+const near = new Set();
+const far = new Set();
 let half, // the part that is partly attached
 	running,
 	deadline = Infinity,
@@ -38,12 +41,40 @@ export const attaching = () => running;
 /** Leaves the rest of the running part for a later slice. */
 export const park = (fn, args) => running.steps.push(fn, args);
 
+const ready = p => (p.near ? near : far).add(p);
+
+/** Notes `p` on the component around it, that one on the next, and so on up to one already noted. */
+function add(p) {
+	parts.add(p);
+	ready(p);
+	for (let x = p, v = p.vnode; (v = v._parent); ) {
+		const c = v._component;
+		if (!c) continue;
+		x._around = c;
+		if (c._inside) return c._inside.add(x);
+		c._inside = new Set([x]);
+		x = c;
+	}
+}
+
+function remove(p) {
+	parts.delete(p);
+	near.delete(p);
+	far.delete(p);
+	for (let x = p, c; (c = x._around); x = c) {
+		x._around = null;
+		c._inside.delete(x);
+		if (c._inside.size) return;
+		c._inside = null;
+	}
+}
+
 /** Makes a part of what `draw` attaches inside `dom`. */
 export function part(vnode, dom, draw, needsCode, settle) {
 	const p = (vnode._part = { vnode, dom, draw, settle });
 	if (needsCode) {
 		p.near = !running || (!STRESS && running.near && onScreen(dom));
-		parts.add(p);
+		add(p);
 		schedule();
 	}
 }
@@ -55,7 +86,7 @@ function onScreen(dom) {
 
 /** Drops a part whose element is going away. */
 export function drop(p) {
-	parts.delete(p);
+	remove(p);
 	if (half == p) freed();
 }
 
@@ -69,21 +100,28 @@ export function claim(p) {
 	return false;
 }
 
-const inside = (p, c) => {
-	for (let v = p.vnode; v; v = v._parent) if (v._component == c) return true;
-};
+/** The parts in `c`. A list, not recursion: the page can be any depth. */
+function inside(c) {
+	const all = [c];
+	for (const x of all) if (x._inside) for (const y of x._inside) all.push(y);
+	return all.filter(x => parts.has(x));
+}
 
 /** Whether `c` can change now. If not, it is drawn once the parts in it are. */
 export function clear(c) {
 	const now = performance.now() - urgent < 100;
 	for (let found = true, wait; found; ) {
 		found = wait = false;
-		for (const p of parts) {
-			if (!inside(p, c)) continue;
+		for (const p of inside(c)) {
+			// Attaching one can take away others.
+			if (!parts.has(p)) continue;
 			if (now && !p.waiting) {
 				attach(p, Infinity);
 				found = true;
-			} else p.near = wait = true;
+			} else {
+				p.near = wait = true;
+				if (far.delete(p)) near.add(p);
+			}
 		}
 		if (!found && wait) {
 			held.add(c);
@@ -125,8 +163,11 @@ function attach(p, until) {
 	const wait = !p.steps && p.settle();
 	if (wait) {
 		p.waiting = true;
+		near.delete(p);
+		far.delete(p);
 		wait.then(() => {
 			p.waiting = false;
+			if (parts.has(p)) ready(p);
 			schedule();
 		});
 		return;
@@ -144,7 +185,7 @@ function attach(p, until) {
 		} else p.steps.shift()(...p.steps.shift());
 		while (p.steps.length && !spent()) p.steps.shift()(...p.steps.shift());
 	} catch (e) {
-		parts.delete(p);
+		remove(p);
 		p.done = true;
 		running = null;
 		deadline = Infinity;
@@ -157,7 +198,7 @@ function attach(p, until) {
 	deadline = Infinity;
 	if (LOG_PARTS) log(p, p.steps.length ? 'pauses' : 'done', from);
 	if (p.steps.length) return;
-	parts.delete(p);
+	remove(p);
 	p.done = true;
 	half = null;
 	options._busy = false;
@@ -208,15 +249,16 @@ function replay() {
 	}
 }
 
-const next = near => {
+const next = onlyNear => {
 	if (half) return half;
-	for (const p of parts) if (!p.waiting && (p.near || !near)) return p;
+	for (const p of near) return p;
+	if (!onlyNear) for (const p of far) return p;
 };
 
-function work(until, near) {
+function work(until, onlyNear) {
 	if (running) return;
 	let p;
-	while ((p = next(near))) {
+	while ((p = next(onlyNear))) {
 		attach(p, until);
 		replay();
 		if (performance.now() > until) break;
@@ -266,5 +308,5 @@ if (LOG_PARTS)
 		posted,
 		resting,
 		parts: [...parts].map(p => `${p.near ? 'near' : 'rest'} ${p.waiting ? 'waiting' : ''} ${p.dom.localName}.${('' + p.dom.className).slice(0, 40)} ${p.dom.isConnected}`),
-		held: [...held].map(c => `${c.constructor.name || c.constructor.displayName} ${!!c._parentDom} parts in it ${[...parts].filter(p => inside(p, c)).length}`)
+		held: [...held].map(c => `${c.constructor.name || c.constructor.displayName} ${!!c._parentDom} parts in it ${inside(c).length}`)
 	});

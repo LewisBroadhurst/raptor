@@ -58,12 +58,12 @@ JavaScript an average page downloads, gzipped, on production builds of eleven si
 | [TailAdmin](https://github.com/TailAdmin/free-nextjs-admin-dashboard), 17 pages | 379 KB | 279 KB | 26% |
 | [Fumadocs example](https://github.com/fuma-nama/fumadocs/tree/dev/examples/next), 3 pages | 276 KB | 178 KB | 35% |
 | [Magic Portfolio](https://github.com/once-ui-system/magic-portfolio), 19 pages | 334 KB | 236 KB | 29% |
-| [Tailwind blog](https://github.com/timlrx/tailwind-nextjs-starter-blog), 54 pages, built with webpack | 256 KB | 200 KB | 22% |
-| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template), 9 pages | 544 KB | 437 KB | 20% |
+| [Tailwind blog](https://github.com/timlrx/tailwind-nextjs-starter-blog), 54 pages, built with webpack | 256 KB | 159 KB | 38% |
+| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template), 9 pages | 544 KB | 446 KB | 18% |
 | [Mantine dashboard](https://github.com/design-sparx/mantine-analytics-dashboard), 39 pages | 877 KB | 781 KB | 11% |
 
-Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. With webpack it's nearer 55 KB, because
-much of Next's own router stays in. The open-source sites were moved to Next 16.5 first, and their figures include code
+Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. It's about the same with
+webpack. The open-source sites were moved to Next 16.5 first, and their figures include code
 fetched ahead for other pages. StratDeck's is each page's own code: with what's fetched ahead it's 227 KB to 129 KB, 43%
 less.
 
