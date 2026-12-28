@@ -93,6 +93,9 @@ BaseComponent.prototype.forceUpdate = function (callback) {
  */
 BaseComponent.prototype.render = Fragment;
 
+// Some libraries like `react-virtualized` explicitly check for this.
+BaseComponent.prototype.isReactComponent = true;
+
 /** What React gives a ref on a fragment: where its first element is. */
 BaseComponent.prototype.getClientRects = function() {
 	const dom = this._vnode && this._vnode._dom;

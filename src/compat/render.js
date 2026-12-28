@@ -1,4 +1,4 @@
-import { options, Component } from 'preact';
+import { options } from 'preact';
 import {
 	hydrationRoot,
 	self,
@@ -43,20 +43,6 @@ function didSnapshotChange(shown) {
 		return true;
 	}
 }
-
-// Some libraries like `react-virtualized` explicitly check for this.
-Component.prototype.isReactComponent = true;
-
-options.event = e => {
-	e.persist = () => {};
-	e.isPropagationStopped = function isPropagationStopped() {
-		return this.cancelBubble;
-	};
-	e.isDefaultPrevented = function isDefaultPrevented() {
-		return this.defaultPrevented;
-	};
-	return (e.nativeEvent = e);
-};
 
 /**
  * Read the value of a Promise (suspending while pending) or a Context.

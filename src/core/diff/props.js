@@ -1,5 +1,4 @@
 import { NULL, SVG_NAMESPACE } from '../constants';
-import options from '../options';
 import { isDiscrete, urgently } from '../component';
 
 // Per-instance unique key for the event clock stamp. Each Preact copy on the
@@ -148,6 +147,14 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 	}
 }
 
+/** Adds what React's own events have to one of the browser's. */
+const asReacts = e => {
+	e.persist = () => {};
+	e.isPropagationStopped = () => e.cancelBubble;
+	e.isDefaultPrevented = () => e.defaultPrevented;
+	return (e.nativeEvent = e);
+};
+
 /**
  * Create an event proxy function.
  * @param {string} name The prop name the handler is stored under.
@@ -176,7 +183,7 @@ function createEventProxy(name) {
 				return;
 			// Nothing in a shadow root is told of by `window.event`.
 			return urgently(
-				() => eventHandler(options.event ? options.event(e) : e),
+				() => eventHandler(asReacts(e)),
 				isDiscrete(e)
 			);
 		}

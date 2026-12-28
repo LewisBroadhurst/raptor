@@ -21,9 +21,7 @@ function walk(x, name, fn) {
 		for (const y of x) walk(y, (name ? name + ':' : '.') + keyOf(y, i++), fn);
 	} else if (x.then) walk(readThenable(x), name, fn);
 	else {
-		throw Error(
-			`Objects are not valid as a React child (found: object with keys {${Object.keys(x).join(', ')}}).`
-		);
+		throw Error('Objects are not valid as a React child');
 	}
 }
 
@@ -60,7 +58,7 @@ export const Children = {
 	},
 	only(children) {
 		if (!isElement(children)) {
-			throw Error('React.Children.only expected to receive a single React element child.');
+			throw Error('React.Children.only expects one element');
 		}
 		return children;
 	},
