@@ -18,6 +18,7 @@ import {
 	VNODE_MARKER,
 	XHTML_NAMESPACE
 } from '../constants';
+import { contextOf } from '../create-context';
 import { Fragment } from '../create-element';
 import options from '../options';
 import { assign, isOnly, removeNode, slice } from '../util';
@@ -144,15 +145,7 @@ export function diff(
 				newProps = newVNode.props;
 			const isClassComponent = (tmp = newType.prototype) && tmp.render;
 
-			// Necessary for createContext api. Setting this property will pass
-			// the context value as `this.context` just for this component.
-			tmp = newType.contextType;
-			const provider = tmp && globalContext[tmp._id];
-			const componentContext = tmp
-				? provider
-					? provider.props.value
-					: tmp._defaultValue
-				: globalContext;
+			const componentContext = contextOf(newType, globalContext);
 
 			// Get component and set it to `c`
 			if ((c = oldVNode._component)) {
@@ -175,7 +168,7 @@ export function diff(
 					c.constructor = newType;
 					c.render = doRender;
 				}
-				if (provider) provider.sub(c);
+				if ((tmp = newType.contextType) && (tmp = globalContext[tmp._id])) tmp.sub(c);
 
 				if (!c.state) c.state = {};
 				c._globalContext = globalContext;
@@ -307,9 +300,8 @@ export function diff(
 			// Handle setState called in render, see #2553
 			c.state = c._nextState;
 
-			if (c.getChildContext) {
-				globalContext = assign({}, globalContext, c.getChildContext());
-			}
+			// A context: what is below reads it from here.
+			if (newType._id) globalContext = { ...globalContext, [newType._id]: c };
 
 			if (
 				isClassComponent &&
@@ -1041,5 +1033,5 @@ const remove = node => {
 
 /** The `.render()` method for a PFC backing instance. */
 export function doRender(props, state, context) {
-	return this.constructor(props, context);
+	return this.constructor(props, this.constructor.contextType && context);
 }
