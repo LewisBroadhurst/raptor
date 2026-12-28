@@ -5,9 +5,7 @@ import {
 	COMPONENT_FORCE,
 	COMPONENT_PENDING_ERROR,
 	COMPONENT_PROCESSING_EXCEPTION,
-	EMPTY_ARR,
 	EMPTY_OBJ,
-	MATHML_TOKEN_ELEMENTS,
 	MATH_NAMESPACE,
 	MODE_HYDRATE,
 	MODE_SUSPENDED,
@@ -233,13 +231,9 @@ export function diff(
 					}
 
 					newVNode._dom = oldVNode._dom;
-					newVNode._children = oldVNode._children;
-					newVNode._children.some(vnode => {
-						if (vnode) vnode._parent = newVNode;
-					});
+					adopt(newVNode, oldVNode._children);
 
-					EMPTY_ARR.push.apply(c._renderCallbacks, c._stateCallbacks);
-					c._stateCallbacks = [];
+					c._renderCallbacks.push(...c._stateCallbacks.splice(0));
 
 					if (c._renderCallbacks.length) {
 						commitQueue.push(c);
@@ -282,8 +276,7 @@ export function diff(
 			} while (c._bits & COMPONENT_DIRTY && --remaining);
 
 			if (isClassComponent) {
-				EMPTY_ARR.push.apply(c._renderCallbacks, c._stateCallbacks);
-				c._stateCallbacks = [];
+				c._renderCallbacks.push(...c._stateCallbacks.splice(0));
 			}
 
 			// Handle setState called in render, see #2553
@@ -443,12 +436,7 @@ export function diff(
 				newVNode._dom = oldVNode._dom;
 			}
 
-			if (!newVNode._children) {
-				newVNode._children = oldVNode._children || [];
-			}
-			newVNode._children.some(vnode => {
-				if (vnode) vnode._parent = newVNode;
-			});
+			adopt(newVNode, newVNode._children || oldVNode._children || []);
 
 			if (!(e && e.then)) markAsForce(newVNode);
 			if ((tmp = oldVNode._component) && tmp._vnode != newVNode) {
@@ -466,10 +454,7 @@ export function diff(
 	) {
 		// The very same element: nothing in it changed, whether attached or not.
 		oldDom = newVNode._dom = oldVNode._dom;
-		newVNode._children = oldVNode._children;
-		newVNode._children.some(vnode => {
-			if (vnode) vnode._parent = newVNode;
-		});
+		adopt(newVNode, oldVNode._children);
 		if ((newVNode._part = oldVNode._part)) newVNode._part.vnode = newVNode;
 	} else {
 		oldDom = newVNode._dom = diffElementNodes(
@@ -531,6 +516,14 @@ function isSameTag(dom, type, props) {
 				k => (props[k] || NULL) == dom.getAttribute(k)
 			))
 	);
+}
+
+/** Keeps children that are not drawn again. */
+function adopt(vnode, children) {
+	vnode._children = children;
+	children.forEach(child => {
+		if (child) child._parent = vnode;
+	});
 }
 
 function markAsForce(vnode) {
@@ -654,8 +647,10 @@ function diffElementNodes(
 		// Without `is`, the parent doubles as the creation options so its
 		// `customElementRegistry` (scoped registries on shadow roots/elements) is
 		// inherited. The spec throws when `is` and a registry are both passed.
-		if (isOnly(nodeType) && doc[nodeType == 'html' ? 'documentElement' : nodeType]) {
-			dom = doc[nodeType == 'html' ? 'documentElement' : nodeType];
+		const only =
+			isOnly(nodeType) && doc[nodeType == 'html' ? 'documentElement' : nodeType];
+		if (only) {
+			dom = only;
 			while (dom.attributes[0]) dom.removeAttributeNode(dom.attributes[0]);
 		} else if (nodeType == 'script') {
 			// As React does: a script drawn by a component never runs.
@@ -771,12 +766,7 @@ function diffElementNodes(
 		} else {
 			if (oldHtml) defer(dom, assign)(dom, { textContent: '' });
 
-			if (
-				nodeType == 'foreignObject' ||
-				(namespace == MATH_NAMESPACE && MATHML_TOKEN_ELEMENTS.test(nodeType))
-			) {
-				namespace = XHTML_NAMESPACE;
-			}
+			if (nodeType == 'foreignObject') namespace = XHTML_NAMESPACE;
 
 			if (isHydrating && fromServer.has(newProps) && isPart(nodeType)) {
 				const parent = parentDom,
@@ -838,14 +828,7 @@ function diffElementNodes(
 			(!isHydrating || nodeType == 'textarea') &&
 			(inputValue != UNDEFINED || checked != UNDEFINED || nodeType == 'progress')
 		) {
-			defer(dom, setControl, true)(
-				dom,
-				nodeType,
-				inputValue,
-				checked,
-				oldProps,
-				namespace
-			);
+			defer(dom, setControl, true)(dom, nodeType, inputValue, checked);
 		}
 	}
 
@@ -853,24 +836,22 @@ function diffElementNodes(
 }
 
 /** Sets what the reader can change too: compared to the page, not to the last props. */
-function setControl(dom, nodeType, inputValue, checked, oldProps, namespace) {
-	let i = 'value';
+function setControl(dom, nodeType, inputValue, checked) {
 	if (nodeType == 'progress' && inputValue == NULL) {
-		dom.removeAttribute(i);
+		dom.removeAttribute('value');
 	} else if (
 		inputValue != UNDEFINED &&
 		// #2756 For the <progress>-element the initial value is 0,
 		// despite the attribute not being present. When the attribute
 		// is missing the progress bar is treated as indeterminate.
 		// To fix that we'll always update it when it is 0 for progress elements
-		(inputValue !== dom[i] || (nodeType == 'progress' && !inputValue))
+		(inputValue !== dom.value || (nodeType == 'progress' && !inputValue))
 	) {
-		setProperty(dom, i, inputValue, oldProps[i], namespace);
+		setProperty(dom, 'value', inputValue);
 	}
 
-	i = 'checked';
-	if (checked != UNDEFINED && checked != dom[i]) {
-		setProperty(dom, i, checked, oldProps[i], namespace);
+	if (checked != UNDEFINED && checked != dom.checked) {
+		setProperty(dom, 'checked', checked);
 	}
 }
 
