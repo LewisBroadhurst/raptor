@@ -5,6 +5,7 @@ import {
 	Component,
 	createContext,
 	createElement,
+	createPortal,
 	createRef,
 	Fragment,
 	hydrate,
@@ -45,7 +46,6 @@ import { hurry } from './core/slice';
 import { Children } from './compat/Children';
 import { forwardRef } from './compat/forwardRef';
 import { memo } from './compat/memo';
-import { createPortal } from './compat/portals';
 import { PureComponent } from './compat/PureComponent';
 import { use, useSyncExternalStore } from './compat/render';
 import { lazy, Suspense } from './compat/suspense';

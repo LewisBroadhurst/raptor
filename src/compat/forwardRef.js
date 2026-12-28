@@ -1,6 +1,4 @@
-import { assign } from './util';
-
-export const REACT_FORWARD_SYMBOL = Symbol.for('react.forward_ref');
+const REACT_FORWARD_SYMBOL = Symbol.for('react.forward_ref');
 
 /**
  * Pass ref down to a child. This is mainly used in libraries with HOCs that
@@ -10,10 +8,8 @@ export const REACT_FORWARD_SYMBOL = Symbol.for('react.forward_ref');
  * @returns {import('./internal').FunctionComponent}
  */
 export function forwardRef(fn) {
-	function Forwarded(props) {
-		let clone = assign({}, props);
-		delete clone.ref;
-		return fn(clone, props.ref || null);
+	function Forwarded({ ref, ...props }) {
+		return fn(props, ref || null);
 	}
 
 	// mobx-react checks for this being present
@@ -25,7 +21,6 @@ export function forwardRef(fn) {
 	Forwarded.render = fn;
 
 	Forwarded.prototype.isReactComponent = true;
-	Forwarded.displayName = 'ForwardRef(' + (fn.displayName || fn.name) + ')';
 
 	return Forwarded;
 }

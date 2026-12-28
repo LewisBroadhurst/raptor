@@ -198,12 +198,9 @@ builtins['react.suspense'] = Suspense;
 export function lazy(loader) {
 	let loading;
 
-	function Lazy(props) {
+	return function Lazy(props) {
 		const exports = readThenable((loading ||= loader()));
 		const type = exports && (exports.default || exports);
 		return type ? createElement(type, props) : null;
-	}
-
-	Lazy.displayName = 'Lazy';
-	return Lazy;
+	};
 }

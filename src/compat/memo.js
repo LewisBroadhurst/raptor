@@ -10,13 +10,8 @@ import { shallowDiffers } from './util';
  */
 export function memo(c, comparer) {
 	function shouldUpdate(nextProps) {
-		const ref = this.props.ref;
-		if (ref != nextProps.ref && ref) {
-			typeof ref == 'function' ? ref(null) : (ref.current = null);
-		}
-
 		return comparer
-			? !comparer(this.props, nextProps) || ref != nextProps.ref
+			? !comparer(this.props, nextProps) || this.props.ref != nextProps.ref
 			: shallowDiffers(this.props, nextProps);
 	}
 
@@ -24,7 +19,6 @@ export function memo(c, comparer) {
 		this.shouldComponentUpdate = shouldUpdate;
 		return createElement(c, props);
 	}
-	Memoed.displayName = 'Memo(' + (c.displayName || c.name) + ')';
 	Memoed.prototype.isReactComponent = true;
 	Memoed.type = c;
 	return Memoed;
