@@ -17,13 +17,15 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createFromReadableStream, createTemporaryReferenceSet, loadReply } from 'react-server-dom-webpack/client';
 import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
 import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
-import { ErrorBoundary } from './components/error-boundary';
+import { ErrorBoundary, ErrorBoundaryHandler } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
 import { isRedirectError } from './components/redirect-error';
 import { getRedirectTypeFromError, getURLFromRedirectError } from './components/redirect';
 import { getParamValueFromCacheKey } from './route-params';
-import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
-import { onCaughtError, onUncaughtError } from './react-client-callbacks/error-boundary-callbacks';
+import DefaultScreen from './components/builtin/global-error';
+import { isNextRouterError } from './components/is-next-router-error';
+import { isBailoutToCSRError } from '../shared/lib/lazy-dynamic/bailout-to-csr';
+import isError from '../lib/is-error';
 import { addBasePath } from './add-base-path';
 import { removeBasePath } from './remove-base-path';
 import { hexHash } from '../shared/lib/hash';
@@ -550,6 +552,21 @@ export function LoadingBoundaryProvider({ loading, children }) {
   const parent = useContext(LayoutRouterContext);
   return parent === null ? children : jsx(LayoutRouterContext.Provider, { value: { ...parent, parentLoadingData: loading }, children });
 }
+
+// What Next says of an error: as one nothing caught, in the console if an error.js shows it, or
+// nothing if it only steers the page.
+const log = console.error.bind(console); // From before the site can put its own in.
+const isSignal = (error) => isBailoutToCSRError(error) || isNextRouterError(error);
+const onUncaughtError = (error) => { if (!isSignal(error)) reportError(error); };
+function onCaughtError(error, { errorBoundary: by }) {
+  if (by?.constructor === ErrorBoundaryHandler && by.props.errorComponent === DefaultScreen) onUncaughtError(error);
+  else if (!isSignal(error)) log(error);
+}
+export function onRecoverableError(error) {
+  const cause = isError(error) && 'cause' in error ? error.cause : error;
+  if (!isBailoutToCSRError(cause)) reportError(cause);
+}
+export const isRecoverableError = () => false; // Only `next dev` marks any.
 
 // The parts of a page that Next's server tells apart by name. They only draw what is in them.
 export const MetadataBoundary = ({ children }) => children;

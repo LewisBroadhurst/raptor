@@ -15,7 +15,7 @@ import { build } from 'esbuild';
 
 const TESTED = ['16.5.0', '16.5.1', '16.5.2', '16.5.3'];
 // The same in every version above: the files of Next that Raptor stands in for.
-const KNOWN = '7b0510b0fef2a6f8';
+const KNOWN = '111be7daba403855';
 const flag = (name) => process.argv.includes(`--${name}`);
 const fail = (text) => { console.error(text); process.exit(1); };
 
@@ -48,7 +48,7 @@ const LIBRARY = {
   'react-dom/client.js': ['../react/raptor.js', 'Client'],
 };
 // Next's files that Raptor's router stands in for.
-const ROUTER = ['client/sequential-call-server', 'client/components/navigator', 'client/components/links', 'client/components/layout-router', 'lib/framework/boundary-components'];
+const ROUTER = ['client/sequential-call-server', 'client/components/navigator', 'client/components/links', 'client/components/layout-router', 'lib/framework/boundary-components', 'client/react-client-callbacks/on-recoverable-error'];
 // Next's files that go in the same file as the router. The rest of Next, and the
 // site, take them from there, so there is one of each.
 const PACKED = [
@@ -60,7 +60,6 @@ const PACKED = [
   'client/components/http-access-fallback/error-boundary',
   'client/components/navigation',
   'client/components/render-from-template-context',
-  'client/react-client-callbacks/on-recoverable-error',
   'shared/lib/app-router-context.shared-runtime',
   'shared/lib/hooks-client-context.shared-runtime',
   'shared/lib/server-inserted-html.shared-runtime',
