@@ -401,7 +401,7 @@ function createHookScu(prevScu) {
 export function useEffect(callback, args) {
 	/** @type {import('./internal').EffectHookState} */
 	const state = getHookState();
-	if (!options._skipEffects && argsChanged(state._args, args)) {
+	if (argsChanged(state._args, args)) {
 		state._passive = true;
 		state._value = callback;
 		state._pendingArgs = args;
@@ -423,7 +423,7 @@ export const useInsertionEffect = (callback, args) => addEffect(callback, args, 
 function addEffect(callback, args, early) {
 	/** @type {import('./internal').EffectHookState} */
 	const state = getHookState();
-	if (!options._skipEffects && argsChanged(state._args, args)) {
+	if (argsChanged(state._args, args)) {
 		state._passive = false;
 		state._early = early;
 		state._value = callback;

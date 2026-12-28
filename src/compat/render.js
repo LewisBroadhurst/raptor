@@ -5,6 +5,7 @@ import {
 	useContext,
 	useEffect,
 	useLayoutEffect,
+	useRef,
 	useState
 } from 'preact/hooks';
 import { urgently } from '../core/component';
@@ -17,54 +18,34 @@ const CAMEL_PROPS =
 	/^(?:accent|alignment|arabic|baseline|cap|clip(?!PathU)|color|dominant|fill|flood|font|glyph(?!R)|horiz|image(?!S)|letter|lighting|marker(?!H|W|U)|overline|paint|pointer|shape|stop|strikethrough|stroke|text(?!L)|transform|underline|unicode|units|v|vector|vert|word|writing|x(?!C))[A-Z]/;
 const CAMEL_REPLACE = /[A-Z0-9]/g;
 
-/**
- * This is taken from https://github.com/facebook/react/blob/main/packages/use-sync-external-store/src/useSyncExternalStoreShimClient.js#L84
- * on a high level this cuts out the warnings, ... and attempts a smaller implementation
- * @typedef {{ _value: any; _getSnapshot: () => any }} Store
- */
+// Made after React's own shim: use-sync-external-store/src/useSyncExternalStoreShimClient.js
 export function useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot) {
-	const serverRendering = options._skipEffects || hydrationRoot || options._busy;
-	const value = serverRendering
-		? (getServerSnapshot || getSnapshot)()
-		: getSnapshot();
-
-	/**
-	 * @typedef {{ _instance: Store }} StoreRef
-	 * @type {[StoreRef, (store: StoreRef) => void]}
-	 */
-	const [{ _instance }, forceUpdate] = useState({
-		_instance: { _value: value, _getSnapshot: getSnapshot }
-	});
+	// While attaching, what the server drew with.
+	const value = (((hydrationRoot || options._busy) && getServerSnapshot) || getSnapshot)();
+	const [, redraw] = useState();
+	const shown = useRef({}).current;
+	const check = () => {
+		if (didSnapshotChange(shown)) redraw({});
+	};
 
 	useLayoutEffect(() => {
-		_instance._value = value;
-		_instance._getSnapshot = getSnapshot;
-
-		if (didSnapshotChange(_instance)) {
-			forceUpdate({ _instance });
-		}
+		shown.value = value;
+		shown.getSnapshot = getSnapshot;
+		check();
 	}, [subscribe, value, getSnapshot]);
 
 	useEffect(() => {
-		if (didSnapshotChange(_instance)) {
-			forceUpdate({ _instance });
-		}
-
-		return subscribe(() => {
-			if (didSnapshotChange(_instance)) {
-				// React doesn't put off what a store tells it either.
-				urgently(() => forceUpdate({ _instance }));
-			}
-		});
+		check();
+		// React doesn't put off what a store tells it either.
+		return subscribe(() => urgently(check));
 	}, [subscribe]);
 
 	return value;
 }
 
-/** @type {(inst: Store) => boolean} */
-function didSnapshotChange(inst) {
+function didSnapshotChange(shown) {
 	try {
-		return !Object.is(inst._value, inst._getSnapshot());
+		return !Object.is(shown.value, shown.getSnapshot());
 	} catch (error) {
 		return true;
 	}
