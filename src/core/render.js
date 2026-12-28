@@ -8,64 +8,43 @@ import { finish, part } from './slice';
 import { slice } from './util';
 
 /**
- * Render a Preact virtual node into a DOM element
- * @param {import('./internal').ComponentChild} vnode The virtual node to render
- * @param {import('./internal').PreactElement} parentDom The DOM element to render into
+ * Draws `root` into `parentDom`, over the tree that was there before if any.
+ * @param {import('./internal').VNode} root
+ * @param {import('./internal').VNode} [old]
+ * @param {import('./internal').PreactElement} parentDom
  */
-export function render(vnode, parentDom) {
-	finish();
-
-	// @ts-expect-error
-	let isHydrating = vnode && vnode._flags & MODE_HYDRATE;
-
-	// To be able to support calling `render()` multiple times on the same
-	// DOM node, we need to obtain a reference to the previous tree. We do
-	// this by assigning a new `_children` property to DOM nodes which points
-	// to the last rendered tree. By default this property is not present, which
-	// means that we are mounting a new tree for the first time.
-	let oldVNode = isHydrating ? NULL : parentDom._children;
-
-	parentDom._children = createVNode(Fragment, { children: [vnode] });
-
-	// List of effects that need to be called after diffing.
-	let commitQueue = [],
-		refQueue = [];
-
-	const draw = (commitQueue, refQueue) => diff(
+const draw = (root, old, parentDom, commitQueue, isHydrating, refQueue) =>
+	diff(
 		parentDom,
-		// Determine the new vnode tree and store it on the DOM element on
-		// our custom `_children` property.
-		parentDom._children,
-		oldVNode || EMPTY_OBJ,
+		root,
+		old || EMPTY_OBJ,
 		EMPTY_OBJ,
 		parentDom.namespaceURI,
-		oldVNode
+		old || !parentDom.firstChild
 			? NULL
-			: parentDom.firstChild
-				? slice.call(parentDom.childNodes).filter(n => n.nodeType != 10)
-				: NULL,
+			: slice.call(parentDom.childNodes).filter(n => n.nodeType != 10),
 		commitQueue,
-		oldVNode ? oldVNode._dom : parentDom.documentElement || parentDom.firstChild,
-		// @ts-expect-error we are doing a bit-wise operation so it's either 0 or true
+		old ? old._dom : parentDom.documentElement || parentDom.firstChild,
 		isHydrating,
 		refQueue
 	);
 
-	const root = parentDom._children;
-	if (isHydrating) {
-		part(
-			root,
-			parentDom,
-			p => draw(p.queue, p.refs),
-			true,
-			() => settle(vnode, true)
-		);
-		return;
-	}
+/** The element keeps the tree drawn into it as `_children`. */
+const rootFor = (vnode, parentDom) =>
+	(parentDom._children = createVNode(Fragment, { children: [vnode] }));
+
+/** Renders a vnode into a DOM element. */
+export function render(vnode, parentDom) {
+	finish();
+	const old = parentDom._children;
+	const root = rootFor(vnode, parentDom);
+	const commitQueue = [],
+		refQueue = [];
+
 	urgently(() => {
-		const end = begin(oldVNode);
+		const end = begin(old);
 		try {
-			draw(commitQueue, refQueue);
+			draw(root, old, parentDom, commitQueue, 0, refQueue);
 		} finally {
 			flush();
 			end();
@@ -78,17 +57,15 @@ export function render(vnode, parentDom) {
 	root.props.children = NULL;
 }
 
-/**
- * Update an existing DOM element with data from a Preact virtual node
- * @param {import('./internal').ComponentChild} vnode The virtual node to render
- * @param {import('./internal').PreactElement} parentDom The DOM element to update
- */
+/** Attaches a vnode to what the server drew in a DOM element. */
 export function hydrate(vnode, parentDom) {
-	// Only objects can carry the flag. Primitives (null, strings, numbers,
-	// booleans) render into the existing DOM the same way hydrating would.
-	if (vnode && typeof vnode == 'object') {
-		// @ts-expect-error
-		vnode._flags |= MODE_HYDRATE;
-	}
-	render(vnode, parentDom);
+	finish();
+	const root = rootFor(vnode, parentDom);
+	part(
+		root,
+		parentDom,
+		p => draw(root, NULL, parentDom, p.queue, MODE_HYDRATE, p.refs),
+		true,
+		() => settle(vnode, true)
+	);
 }
