@@ -153,6 +153,7 @@ const eachWay = (look) => async (p) => {
 Object.assign(TRIES, {
  'onChange and onInput of every kind of field': ['/props', eachWay(change)],
  'attributes, styles and what a library adds to an element': ['/props', async (p) => `${await eachWay(attributes)(p)} ${await p.evaluate(() => window.__same)}`],
+ 'a context that goes from null to undefined': ['/props', async (p) => { const o = []; for (let i = 0; i < 6; i++) { o.push(await p.textContent('#value')); await p.click('#value'); await p.waitForTimeout(50); } return o.join(' | '); }],
 });
 
 // Data a component is given and doesn't show, such as what is in a closed drawer, holds up nothing.

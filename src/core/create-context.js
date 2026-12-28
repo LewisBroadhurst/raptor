@@ -10,8 +10,7 @@ export function createContext(defaultValue) {
 			const subs = (this._readers = new Set());
 
 			this.shouldComponentUpdate = function (_props) {
-				// @ts-expect-error even
-				if (this.props.value != _props.value) {
+				if (!Object.is(this.props.value, _props.value)) {
 					subs.forEach(c => {
 						c._bits |= COMPONENT_FORCE;
 						enqueueRender(c);

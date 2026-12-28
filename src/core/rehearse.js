@@ -188,7 +188,7 @@ function visit(vnode, old, context, force) {
 		drawn = drawn.props.children;
 	visitAll(drawn, real && old._children, context);
 	// Those who read a context change with it, wherever they are.
-	if (real && type._id && real.props.value != props.value)
+	if (real && type._id && !Object.is(real.props.value, props.value))
 		real._readers.forEach(r => {
 			if (!seen.has(r) && r._vnode)
 				visit(r._vnode, r._vnode, { ...r._globalContext, [type._id]: c }, true);
