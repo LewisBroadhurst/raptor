@@ -76,7 +76,7 @@ const RAF_TIMEOUT = 35;
 let prevRaf;
 
 // As in React, effects left from the last update run before the next one starts.
-options._flushEffects = () => options._busy || flushAfterPaintEffects();
+options._flushEffects = flushAfterPaintEffects;
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options._render = vnode => {
@@ -115,7 +115,9 @@ options.diffed = vnode => {
 
 	const c = vnode._component;
 	if (c && c.__hooks) {
-		if (c.__hooks._pendingEffects.length) afterPaint(afterPaintEffects.push(c));
+		// Those of a part being attached come once all of it is.
+		if (c.__hooks._pendingEffects.length)
+			afterPaint((options._busy || afterPaintEffects).push(c));
 		// `_pendingArgs` is cleared again by `options._render` before anything
 		// can read it, so committing it here is enough.
 		c.__hooks._list.some(hookItem => {
@@ -130,6 +132,11 @@ options.diffed = vnode => {
 options._commit = (vnode, commitQueue) => {
 	runEffects(commitQueue, true);
 	runEffects(commitQueue);
+	const part = vnode._part;
+	if (part && part.effects) {
+		part.effects.forEach(c => afterPaint(afterPaintEffects.push(c)));
+		part.effects = null;
+	}
 
 	if (oldCommit) oldCommit(vnode, commitQueue);
 };
@@ -520,8 +527,6 @@ function flushUnmountCleanups(isPaint) {
  * After paint effects consumer.
  */
 function flushAfterPaintEffects() {
-	// The page is still being attached, a slice at a time.
-	if (options._busy) return void afterNextFrame(flushAfterPaintEffects);
 	// The loop picks up components unmounted by an effect we just invoked, which
 	// don't necessarily schedule a flush of their own.
 	do {

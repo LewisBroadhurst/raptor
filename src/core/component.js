@@ -199,8 +199,8 @@ function waits(c) {
 
 /** Flush the render queue by rerendering all queued components */
 function process() {
-	// Updates wait for the page to be attached. Input finishes that first.
-	if (options._busy) return void (options._wake = process);
+	// Something drawn as the page is attached asked for this at once.
+	if (options._busy) return void setTimeout(process);
 	const done = [];
 	// Updates made by effects this run flushed: they come after, so the browser can
 	// draw and answer in between, however long effects go on updating.

@@ -1,5 +1,6 @@
 import options from './options';
 import { again } from './component';
+import { COMPONENT_DIRTY } from './constants';
 import { commitRoot } from './diff/index';
 
 // Attaching to the server's page happens in parts. An element that came from
@@ -13,7 +14,9 @@ import { commitRoot } from './diff/index';
 // still downloading is kept, and made when the button can answer.
 // A component that changes waits for the parts inside it: they have to be
 // attached to what the server drew before they can be told what is new.
-// A long part gives way to the browser every few milliseconds.
+// A long part gives way to the browser every few milliseconds. What is outside it
+// can change in between. What it has drawn can't until all of it is attached:
+// its refs and effects come then.
 const SLICE = SLICE_MS;
 const INPUT = 'pointerdown mousedown touchstart pointerover click keydown beforeinput input change submit focusin'.split(' ');
 
@@ -104,12 +107,14 @@ function onScreen(dom) {
 /** Drops a part whose element is going away. */
 export function drop(p) {
 	remove(p);
-	if (half == p) freed();
+	if (half == p) {
+		half = null;
+		freed();
+	}
 }
 
 /** Attaches a part that is about to be changed. False if its code isn't here. */
 export function claim(p) {
-	finish();
 	if (p.done) return true;
 	attach(p, Infinity);
 	if (p.done) return true;
@@ -124,9 +129,25 @@ function inside(c) {
 	return all.filter(x => parts.has(x));
 }
 
-/** Whether `c` can change now. If not, it is drawn once the parts in it are. */
+/** Whether `c` was drawn by the part that is partly attached. */
+function unfinished(c) {
+	for (let v = half && c._vnode; v; v = v._parent) if (v._part) return v._part == half;
+}
+
+/** Keeps `c` for later. If it changes again before then, it is asked about again. */
+function hold(list, c) {
+	list.add(c);
+	c._bits &= ~COMPONENT_DIRTY;
+	return false;
+}
+
+/** Whether `c` can change now. If not, it is drawn once the parts in it, or around it, are. */
 export function clear(c) {
 	const now = performance.now() - urgent < 100;
+	if (unfinished(c)) {
+		if (!now) return hold(half.held, c);
+		finish();
+	}
 	for (let found = true, wait; found; ) {
 		found = wait = false;
 		for (const p of inside(c)) {
@@ -141,11 +162,11 @@ export function clear(c) {
 			}
 		}
 		if (!found && wait) {
-			held.add(c);
 			schedule();
-			return false;
+			return hold(held, c);
 		}
 	}
+	held.delete(c);
 	return true;
 }
 
@@ -153,16 +174,11 @@ export function clear(c) {
 export const hurry = () => (urgent = performance.now());
 
 function freed() {
-	half = null;
-	options._busy = false;
 	if (held.size && !next(true)) {
 		const now = [...held];
 		held.clear();
 		now.forEach(again);
 	}
-	const wake = options._wake;
-	options._wake = null;
-	if (wake) wake();
 }
 
 const log = (p, how, from) =>
@@ -173,6 +189,13 @@ const log = (p, how, from) =>
 		p.near ? 'near' : 'rest',
 		(p.dom.localName || 'document') + '.' + ('' + p.dom.className).slice(0, 50)
 	]);
+
+/** Leaves the running part, done or not. */
+function pause() {
+	running = null;
+	deadline = Infinity;
+	options._busy = null;
+}
 
 function attach(p, until) {
 	const from = LOG_PARTS && performance.now();
@@ -189,35 +212,41 @@ function attach(p, until) {
 		});
 		return;
 	}
-	running = half = p;
+	running = p;
 	deadline = until;
-	options._busy = true;
 	try {
 		if (!p.steps) {
 			p.steps = [];
+			p.since = performance.now();
 			p.queue = [];
 			p.refs = [];
+			// Components to change, and those with effects to run, once it is attached.
+			p.held = new Set();
+			options._busy = p.effects = [];
 			p.draw(p);
-		} else p.steps.shift()(...p.steps.shift());
+		} else {
+			options._busy = p.effects;
+			p.steps.shift()(...p.steps.shift());
+		}
 		while (p.steps.length && !spent()) p.steps.shift()(...p.steps.shift());
 	} catch (e) {
 		remove(p);
 		p.done = true;
-		running = null;
-		deadline = Infinity;
+		pause();
+		if (half == p) half = null;
+		p.held.forEach(again);
 		freed();
 		throw e;
 	}
-	running = null;
-	deadline = Infinity;
+	pause();
 	if (LOG_PARTS) log(p, p.steps.length ? 'pauses' : 'done', from);
-	if (p.steps.length) return;
+	if (p.steps.length) return void (half = p);
 	remove(p);
 	p.done = true;
-	half = null;
-	options._busy = false;
+	if (half == p) half = null;
 	commitRoot(p.queue.flat(Infinity), p.vnode, p.refs);
-	p.queue = p.refs = p.draw = null;
+	p.held.forEach(again);
+	p.queue = p.refs = p.draw = p.held = null;
 	freed();
 }
 
@@ -233,7 +262,8 @@ function holding(target) {
 function onInput(event) {
 	hurry();
 	if (running) return;
-	finish();
+	// However busy the reader is, a part doesn't take forever.
+	if (half && urgent - half.since > 5000) finish();
 	const { target, type } = event;
 	const all = type == 'keydown' && target == document.body;
 	// A part can hold others, so look again after each.
