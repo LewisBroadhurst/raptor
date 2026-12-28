@@ -3,10 +3,12 @@ import { expect, test } from '@playwright/test';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { DEV_PORT, KINDS, NEXT, NEXT_VERSION, RAPTOR, WEBPACK_PORT, run, siteOf } from './sites.mjs';
+import { markedSearch } from '../src/mark.js';
 
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
@@ -34,6 +36,16 @@ test('--restore puts Next back, also after two installs', () => {
     const once = readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8');
     run(site, 'node', RAPTOR);
     expect(readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8') === once, 'a second install makes the same file').toBe(true);
+    // An older Raptor replaced this one too.
+    const other = path.join(next, 'dist/client/components/redirect-boundary');
+    const manifest = path.join(next, 'package.json');
+    const { imports, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
+    writeFileSync(manifest, JSON.stringify({ ...pkg, imports: { ...imports, '#raptor/client/components/redirect-boundary': {} } }));
+    cpSync(`${other}.js`, `${other}.next.js`);
+    writeFileSync(`${other}.js`, "module.exports = require('#raptor/client/components/redirect-boundary');");
+    writeFileSync(`${other}.raptor.js`, '');
+    run(site, 'node', RAPTOR);
+    expect(readFileSync(`${other}.js`, 'utf8')).not.toContain('raptor');
     run(site, 'node', RAPTOR, '--restore');
     const hash = (file) => createHash('sha1').update(path.basename(file) === 'package.json' ? JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))) : readFileSync(file)).digest('hex');
     const changed = filesIn(original).filter((file) => hash(file) !== hash(path.join(next, path.relative(original, file))));
@@ -71,8 +83,8 @@ test('takes a newer Next put over the old one', () => {
     writeFileSync(path.join(site, 'package.json'), '{}');
     cpSync(path.join(siteOf('react'), 'node_modules/next'), next, { recursive: true });
     run(site, 'node', RAPTOR);
-    const file = path.join(next, 'dist/esm/client/components/redirect-boundary.js');
-    writeFileSync(file, `${readFileSync(file.replace('.js', '.next.js'), 'utf8')}\nexport const RedirectNew = 'from the newer Next';\n`);
+    const file = path.join(next, 'dist/esm/client/components/client-segment.js');
+    writeFileSync(file, `${readFileSync(file.replace('.js', '.next.js'), 'utf8')}\nexport const ClientSegmentNew = 'from the newer Next';\n`);
     run(site, 'node', RAPTOR);
     expect(readFileSync(path.join(next, 'dist/client/raptor.js'), 'utf8')).toContain('from the newer Next');
   } finally {
@@ -102,6 +114,35 @@ test('goes on Next 16.5 and newer, and says when it is new to it', () => {
     expect(call('16.5.99')).toMatch(/^0 Next 16\.5\.99 changed files/);
   } finally {
     rmSync(site, { recursive: true, force: true });
+  }
+});
+
+test("marks a request as Next's own router does", async () => {
+  const from = createRequire(path.join(siteOf('react'), 'node_modules/next/package.json'));
+  const { setCacheBustingSearchParam } = from('./dist/client/components/router-reducer/set-cache-busting-search-param.js');
+  const { hexHash } = from('./dist/shared/lib/hash.js');
+  const real = globalThis.crypto;
+  const use = (value) => Object.defineProperty(globalThis, 'crypto', { value, configurable: true });
+  const some = (value) => (Math.random() < 0.5 ? value : undefined);
+  const searches = ['', '?', '?a=1', '?a=1&_rsc=old&b=%20', '?_rsc=old', '?_rsc', '?x&&y=é', '?q=a+b'];
+  try {
+    // Without `subtle`, as on a site that isn't on HTTPS.
+    for (const crypto of [real, {}]) {
+      use(crypto);
+      for (let i = 0; i < 2000; i++) {
+        const all = {
+          rsc: '1', 'next-router-prefetch': some('1'), 'next-router-segment-prefetch': some(`/_tree/${i}`),
+          'next-router-state-tree': some(encodeURIComponent(JSON.stringify(['é', { children: [`${Math.random()}`, {}] }]))), 'next-url': some(`/a/${Math.random()}`),
+        };
+        const headers = Object.fromEntries(Object.entries(all).filter(([, value]) => value));
+        const [theirs, ours] = [0, 1].map(() => new URL(`https://a.test/page${searches[i % searches.length]}`));
+        await setCacheBustingSearchParam(theirs, headers);
+        ours.search = await markedSearch(ours.search, headers, hexHash);
+        if (ours.href !== theirs.href) expect(ours.href, JSON.stringify(headers)).toBe(theirs.href);
+      }
+    }
+  } finally {
+    use(real);
   }
 });
 
