@@ -19,6 +19,7 @@ import {
 import { contextOf } from '../create-context';
 import { Fragment } from '../create-element';
 import options from '../options';
+import { _catchError } from './catch-error';
 import { assign, isOnly, removeNode, slice } from '../util';
 import { diffChildren } from './children';
 import { defer, watch } from './later';
@@ -442,7 +443,7 @@ export function diff(
 			if ((tmp = oldVNode._component) && tmp._vnode != newVNode) {
 				(newVNode._component = tmp)._vnode = newVNode;
 			}
-			options._catchError(e, newVNode, oldVNode);
+			_catchError(e, newVNode, oldVNode);
 		}
 	} else if (
 		oldVNode._original &&
@@ -555,7 +556,7 @@ export function commitRoot(commitQueue, root, refQueue) {
 				cb.call(c);
 			});
 		} catch (e) {
-			options._catchError(e, c._vnode);
+			_catchError(e, c._vnode);
 		}
 	});
 }
@@ -937,7 +938,7 @@ export function applyRef(ref, value, vnode, owner) {
 			}
 		} else ref.current = value;
 	} catch (e) {
-		options._catchError(e, vnode);
+		_catchError(e, vnode);
 	}
 }
 
@@ -962,7 +963,7 @@ export function unmount(vnode, parentVNode, skipRemove) {
 			try {
 				r.componentWillUnmount();
 			} catch (e) {
-				options._catchError(e, parentVNode);
+				_catchError(e, parentVNode);
 			}
 		}
 

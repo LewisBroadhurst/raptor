@@ -1,4 +1,5 @@
 import { COMPONENT_DIRTY, MODE_HYDRATE } from '../core/constants';
+import { _catchError } from '../core/diff/catch-error';
 import { settle } from '../core/react-nodes';
 import { options as _options } from 'preact';
 
@@ -93,7 +94,7 @@ export function waitForLate(t) {
 /** Gives an error to the nearest boundary above `vnode`. */
 export function fail(error, vnode) {
 	try {
-		options._catchError(error, vnode);
+		_catchError(error, vnode);
 	} catch (e) {
 		reportError(e);
 	}
@@ -279,7 +280,7 @@ options.unmount = vnode => {
 			}
 		});
 		c.__hooks = undefined;
-		if (hasErrored) options._catchError(hasErrored, c._vnode);
+		if (hasErrored) _catchError(hasErrored, c._vnode);
 	}
 };
 
@@ -553,7 +554,7 @@ function flushUnmountCleanups() {
 			invokeCleanup(state);
 		} catch (e) {
 			state = /** @type {any} */ (state._passive);
-			options._catchError(e, { _parent: state && state._vnode });
+			_catchError(e, { _parent: state && state._vnode });
 		}
 	}
 }
@@ -580,7 +581,7 @@ function flushAfterPaintEffects() {
 					hooks._pendingEffects.some(run);
 				} catch (e) {
 					hooks._pendingEffects = [];
-					options._catchError(e, component._vnode);
+					_catchError(e, component._vnode);
 				}
 				if (run == invokeEffect) hooks._pendingEffects = [];
 			});
