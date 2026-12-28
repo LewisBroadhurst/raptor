@@ -3,6 +3,7 @@ import { commitRoot, diff } from './diff/index';
 import { begin, flush } from './diff/later';
 import { createVNode, Fragment } from './create-element';
 import options from './options';
+import { urgently } from './component';
 import { settle } from './react-nodes';
 import { finish, part } from './slice';
 import { slice } from './util';
@@ -63,15 +64,17 @@ export function render(vnode, parentDom) {
 		);
 		return;
 	}
-	const end = begin(oldVNode);
-	try {
-		draw(commitQueue, refQueue);
-	} finally {
-		flush();
-		end();
-	}
-	// Flush all queued effects
-	commitRoot(commitQueue, root, refQueue);
+	urgently(() => {
+		const end = begin(oldVNode);
+		try {
+			draw(commitQueue, refQueue);
+		} finally {
+			flush();
+			end();
+		}
+		// Flush all queued effects
+		commitRoot(commitQueue, root, refQueue);
+	});
 
 	// The live children are tracked on _children after diffing.
 	root.props.children = NULL;

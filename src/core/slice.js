@@ -1,5 +1,5 @@
 import options from './options';
-import { again } from './component';
+import { again, urgently } from './component';
 import { COMPONENT_DIRTY } from './constants';
 import { commitRoot } from './diff/index';
 import { begin } from './diff/later';
@@ -198,7 +198,9 @@ function pause() {
 	options._busy = null;
 }
 
-function attach(p, until) {
+const attach = (p, until) => urgently(() => attachPart(p, until));
+
+function attachPart(p, until) {
 	const from = LOG_PARTS && performance.now();
 	// Once started, a part goes through to the end: all its own code comes first.
 	const wait = !p.steps && p.settle();

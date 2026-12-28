@@ -84,6 +84,19 @@ export function FoldPanel() {
   return <div id="panel" {...props} ref={(x) => { props.ref.current = x; if (x) x.seen = seen.current; }}>Inside</div>;
 }
 
+// Tries to stop a scroll. React only lets the end of a touch be stopped.
+export function Swipe() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const seen = useRef([]);
+  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
+  return (
+    <>
+      <button id="swap" onClick={next}>Swap</button>
+      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
+    </>
+  );
+}
+
 // As Motion's layout rows do: each measures itself just before the page changes, to move from there after.
 const STACKS = ['abcd', 'dcba', 'dcxba', 'cba', 'cba', 'acb', ''];
 class Row extends Component {
@@ -111,17 +124,25 @@ export function Rows() {
   );
 }
 
-// Tries to stop a scroll. React only lets the end of a touch be stopped.
-export function Swipe() {
-  const [step, next] = useReducer((n) => n + 1, 0);
-  const seen = useRef([]);
-  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
-  return (
-    <>
-      <button id="swap" onClick={next}>Swap</button>
-      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
-    </>
-  );
+// An answer that comes in many small pieces, and a button pressed while one of them is about to be drawn.
+let draws = 0;
+export function Answer() {
+  const [text, setText] = useState('');
+  const [presses, setPresses] = useState(0);
+  const button = useRef(null);
+  draws++;
+  const read = async () => {
+    const pieces = new ReadableStream({ start(c) { for (let i = 0; i < 200; i++) c.enqueue('.'); c.close(); } }).getReader();
+    draws = 0;
+    for (let piece; !(piece = await pieces.read()).done;) setText((t) => t + piece.value);
+    await new Promise((done) => setTimeout(done, 100));
+    const first = draws;
+    setText((t) => `${t}!`);
+    button.current.click();
+    await null;
+    button.current.title = `${first < 10 ? 'drawn together' : `drawn ${first} times`}, ${button.current.textContent.length}`;
+  };
+  return <><button id="read" onClick={() => setTimeout(read)}>Read</button><button id="answer" ref={button} onClick={() => setPresses(presses + 1)}>{presses}{text}</button></>;
 }
 
 // As Once UI does: props with one-letter names, here every one there is. Raptor's own must not clash with them.

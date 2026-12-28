@@ -6,6 +6,7 @@ import {
 } from 'preact';
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks';
 import { release } from 'preact/hooks';
+import { urgently } from '../core/component';
 import { late, settle, ELEMENT, readThenable } from '../core/react-nodes';
 import { assign, IS_NON_DIMENSIONAL } from './util';
 
@@ -55,7 +56,8 @@ export const useSyncExternalStore = /* @__PURE__ */ initRenderTracking(
 
 			return subscribe(() => {
 				if (didSnapshotChange(_instance)) {
-					forceUpdate({ _instance });
+					// React doesn't put off what a store tells it either.
+					urgently(() => forceUpdate({ _instance }));
 				}
 			});
 		}, [subscribe]);
