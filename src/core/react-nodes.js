@@ -314,32 +314,34 @@ export function ensure(type, attrs, shared) {
 	return el;
 }
 
-function Hoist() {}
-Hoist.prototype = new BaseComponent();
-Hoist.prototype.render = () => null;
-Hoist.prototype.componentDidMount = function () {
-	const { t, p } = this.props;
-	const attrs = attrsOf(p);
-	const shared = t == 'script' || t == 'style' || p.rel == 'stylesheet';
-	const el = ensure(t, attrs, shared);
-	if (t == 'title' || t == 'style') {
-		const text = [].concat(p.children).join('');
-		if (el.textContent != text) el.textContent = text;
+/** A tag drawn anywhere that belongs in the head. */
+class Hoist extends BaseComponent {
+	render() {
+		return null;
 	}
-	if (!shared) claimed.add((this.el = el));
-};
-Hoist.prototype.componentWillUnmount = function () {
-	if (this.el) this.el.remove();
-	this.el = null;
-};
-Hoist.prototype.componentDidUpdate = function (prev) {
-	const a = attrsOf(this.props.p);
-	const b = attrsOf(prev.p);
-	if (
-		'' + this.props.p.children != '' + prev.p.children ||
-		JSON.stringify(a) != JSON.stringify(b)
-	) {
-		this.componentWillUnmount();
-		this.componentDidMount();
+	componentDidMount() {
+		const { t, p } = this.props;
+		const attrs = attrsOf(p);
+		const shared = t == 'script' || t == 'style' || p.rel == 'stylesheet';
+		const el = ensure(t, attrs, shared);
+		if (t == 'title' || t == 'style') {
+			const text = [].concat(p.children).join('');
+			if (el.textContent != text) el.textContent = text;
+		}
+		if (!shared) claimed.add((this.el = el));
 	}
-};
+	componentWillUnmount() {
+		if (this.el) this.el.remove();
+		this.el = null;
+	}
+	componentDidUpdate({ p: before }) {
+		const { p } = this.props;
+		if (
+			'' + p.children != '' + before.children ||
+			JSON.stringify(attrsOf(p)) != JSON.stringify(attrsOf(before))
+		) {
+			this.componentWillUnmount();
+			this.componentDidMount();
+		}
+	}
+}

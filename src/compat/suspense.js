@@ -8,7 +8,7 @@ import {
 } from '../core/constants';
 import { useId } from 'preact/hooks';
 import { assign } from './util';
-import { builtins } from '../core/react-nodes';
+import { builtins, readThenable } from '../core/react-nodes';
 
 /** What a boundary shows, and what claims its server-drawn range. */
 function Boundary(props) {
@@ -83,30 +83,18 @@ function removeOriginal(vnode, detachedParent, originalParent) {
 	return vnode;
 }
 
-function createSuspense() {
-	function Suspense() {
-		// we do not call super here to golf some bytes...
-		this._pendingSuspensionCount = 0;
-		this._suspenders = null;
-		this._detachOnNextRender = null;
-	}
-
-	// Things we do here to save some bytes but are not proper JS inheritance:
-	// - call `new Component()` as the prototype
-	// - do not set `Suspense.prototype.constructor` to `Suspense`
-	Suspense.prototype = new Component();
+export class Suspense extends Component {
+	_pendingSuspensionCount = 0;
+	_suspenders = [];
+	_detachOnNextRender = null;
 
 	/**
-	 * @this {import('./internal').SuspenseComponent}
 	 * @param {Promise} promise The thrown promise
 	 * @param {import('./internal').VNode<any, any>} suspendingVNode The suspending component
 	 */
-	Suspense.prototype._childDidSuspend = function (promise, suspendingVNode) {
+	_childDidSuspend(promise, suspendingVNode) {
 		const suspendingComponent = suspendingVNode._component;
 
-		if (this._suspenders == null) {
-			this._suspenders = [];
-		}
 		this._suspenders.push(suspendingComponent);
 
 		let resolved = false;
@@ -116,8 +104,31 @@ function createSuspense() {
 
 			resolved = true;
 			suspendingComponent._onResolve = null;
+			if (--this._pendingSuspensionCount) return;
 
-			onSuspensionComplete();
+			// If the suspension was during hydration we don't need to restore the
+			// suspended children into the _children array
+			const parked = this.state._suspended;
+			if (parked) {
+				this._vnode._children[0] = removeOriginal(
+					parked,
+					parked._component._parentDom,
+					parked._component._originalParentDom
+				);
+			}
+
+			this.setState({ _suspended: (this._detachOnNextRender = null) });
+
+			let suspended;
+			while ((suspended = this._suspenders.pop())) {
+				// Skip suspenders unmounted meanwhile: unmount() nulls
+				// _globalContext, and a dead vnode can't be re-rendered.
+				if (suspended._globalContext) {
+					// Restore _parentDom before forceUpdate so render can proceed
+					suspended._parentDom = originalParentDom;
+					suspended.forceUpdate();
+				}
+			}
 		};
 
 		suspendingComponent._onResolve = onResolved;
@@ -127,34 +138,6 @@ function createSuspense() {
 		// since process() checks _parentDom, but this avoids queue churn.
 		const originalParentDom = suspendingComponent._parentDom;
 		suspendingComponent._parentDom = null;
-
-		const onSuspensionComplete = () => {
-			if (!--this._pendingSuspensionCount) {
-				// If the suspension was during hydration we don't need to restore the
-				// suspended children into the _children array
-				if (this.state._suspended) {
-					const suspendedVNode = this.state._suspended;
-					this._vnode._children[0] = removeOriginal(
-						suspendedVNode,
-						suspendedVNode._component._parentDom,
-						suspendedVNode._component._originalParentDom
-					);
-				}
-
-				this.setState({ _suspended: (this._detachOnNextRender = null) });
-
-				let suspended;
-				while ((suspended = this._suspenders.pop())) {
-					// Skip suspenders unmounted meanwhile: unmount() nulls
-					// _globalContext, and a dead vnode can't be re-rendered.
-					if (suspended._globalContext) {
-						// Restore _parentDom before forceUpdate so render can proceed
-						suspended._parentDom = originalParentDom;
-						suspended.forceUpdate();
-					}
-				}
-			}
-		};
 
 		/**
 		 * We do not set `suspended: true` during hydration because we want the actual markup
@@ -170,22 +153,21 @@ function createSuspense() {
 			});
 		}
 		promise.then(onResolved, onResolved);
-	};
+	}
 
-	Suspense.prototype.componentWillUnmount = function () {
+	componentWillUnmount() {
 		this._suspenders = [];
 		if (this.state._suspended) this._vnode._children[0] = this.state._suspended;
-	};
+	}
 
 	/**
-	 * @this {import('./internal').SuspenseComponent}
 	 * @param {import('./internal').SuspenseComponent["props"]} props
 	 * @param {import('./internal').SuspenseState} state
 	 */
-	Suspense.prototype.render = function (props, state) {
+	render(props, state) {
 		// Ids inside a boundary come from its own counter, so they don't depend
 		// on when it resolves on the server or hydrates on the client.
-		this._mask || (this._mask = [useId(), 0]);
+		this._mask ||= [useId(), 0];
 
 		if (this._detachOnNextRender) {
 			// When the Suspense's _vnode was created by a call to createVNode
@@ -208,46 +190,18 @@ function createSuspense() {
 			createElement(Boundary, null, state._suspended ? null : props.children),
 			state._suspended && createElement(Fragment, null, props.fallback)
 		];
-	};
-
-	return Suspense;
+	}
 }
-
-export const Suspense = /* @__PURE__ */ createSuspense();
 builtins['react.suspense'] = Suspense;
 
+/** A component whose code is fetched when it is first drawn. */
 export function lazy(loader) {
-	let prom;
-	let component = null;
-	let error;
-	let resolved;
+	let loading;
 
 	function Lazy(props) {
-		if (!prom) {
-			prom = loader();
-			prom.then(
-				exports => {
-					if (exports) {
-						component = exports.default || exports;
-					}
-					resolved = true;
-				},
-				e => {
-					error = e;
-					resolved = true;
-				}
-			);
-		}
-
-		if (error) {
-			throw error;
-		}
-
-		if (!resolved) {
-			throw prom;
-		}
-
-		return component ? createElement(component, props) : null;
+		const exports = readThenable((loading ||= loader()));
+		const type = exports && (exports.default || exports);
+		return type ? createElement(type, props) : null;
 	}
 
 	Lazy.displayName = 'Lazy';
