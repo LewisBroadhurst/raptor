@@ -3,6 +3,29 @@ import http from 'node:http';
 import { expect, test } from '@playwright/test';
 import { KINDS, ORIGINS } from './sites.mjs';
 
+/** Leaves /leave by each of these buttons and then goes back, and tells where that led. `keeps` is what the page has to keep. */
+const leaveBy = (ids, keeps) => ['/a', async (p) => {
+  const o = [];
+  for (const id of ids) {
+    // Not as new documents: that cancels what a page still fetches ahead, and WebKit counts each of those as an error of the page.
+    for (const [to, title] of [['/a', 'A'], ['/leave', 'Leave']]) {
+      await p.evaluate((x) => window.next.router.push(x), to);
+      await p.waitForSelector(`h1:text-is("${title}")`);
+    }
+    await p.waitForTimeout(400);
+    await p.click('#layout-count');
+    const before = await p.evaluate(() => history.length);
+    await p.click(`#${id}`);
+    const at = async () => `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`;
+    await p.waitForSelector('h1:text("B")', { timeout: 3000 }).catch(() => {});
+    await p.waitForTimeout(300);
+    o.push(`${id}: ${await at()}${keeps ? ` ${await p.textContent('#layout-count')}, history ${await p.evaluate(() => history.length) - before}` : ''}`);
+    await p.goBack();
+    await p.waitForTimeout(500);
+    o.push(await at());
+  }
+  return o.join(' | ');
+}];
 /** Does something, and tells what `at` says when the browser next draws. */
 const onNextFrame = async (p, at, act) => {
   await p.evaluate((q) => { window.__first = new Promise((r) => { window.__watch = () => requestAnimationFrame(() => r(document.querySelector(q).textContent)); }); }, at);
@@ -14,6 +37,7 @@ const onNextFrame = async (p, at, act) => {
 const TRIES = {
  'Links and layouts keep their state': ['/', async (p) => { await p.click('#layout-count'); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); return p.textContent('#layout-count'); }],
  'Page titles (metadata)': ['/', async (p) => { await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(200); return p.title(); }],
+ 'a screen reader is told of each new page': ['/', async (p) => { const at = () => p.evaluate(() => { const all = document.querySelectorAll('next-route-announcer'); const [text] = all[0].shadowRoot.childNodes; return `${all.length} ${all[0].style.cssText} ${text.outerHTML}`; }); const o = [await at()]; await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(300); o.push(await at()); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); await p.waitForTimeout(300); o.push(await at()); await p.goBack(); await p.waitForTimeout(300); return [...o, await at()].join(' '); }],
  'loading.js on a slow page': ['/', async (p) => { await p.click('#to-slow'); await p.waitForSelector('#loading', { timeout: 900 }); await p.waitForSelector('h1:text("Slow")'); return 'shown'; }],
  'Streaming with Suspense, first load': ['/stream', async (p) => { await p.waitForSelector('#wait'); await p.waitForTimeout(500); await p.click('#early-count'); const early = await p.textContent('#early-count'); const still = await p.isVisible('#wait'); await p.waitForSelector('#late'); await p.waitForTimeout(400); await p.click('#late-count'); return `${early} ${still} ${await p.textContent('#late-count')}`; }, 'commit'],
  // Safari can hold back the first part until the rest is here (see the README).
@@ -23,6 +47,7 @@ const TRIES = {
  'history.pushState (shallow)': ['/search', async (p) => { await p.click('#shallow'); await p.waitForTimeout(300); return p.textContent('#tab'); }],
  'next/form search': ['/search', async (p) => { await p.evaluate(() => { window.__same = 1; }); await p.fill('#form-q', 'cat'); await p.click('#form-go'); await p.waitForSelector('h1:text("cat")'); return `no reload: ${await p.evaluate(() => window.__same === 1)}`; }],
  'error.js and reset': ['/boom', async (p) => { await p.click('#break'); await p.waitForSelector('#err'); const t = await p.textContent('#err'); await p.click('#reset'); await p.waitForSelector('#break'); return t; }],
+ 'what is said of an error an error.js shows, and of a crash': ['/boom', async (p) => { const said = []; p.on('console', (m) => m.type() === 'error' && said.push(m.text().split('\n')[0])); p.on('pageerror', (e) => said.push(`uncaught ${e.message}`)); await p.evaluate(() => { console.error = () => {}; }); await p.click('#break'); await p.waitForSelector('#err'); await p.goto(new URL('/crash', p.url()).href); await p.waitForTimeout(400); await p.click('#break'); await p.waitForSelector('text=load'); await p.waitForTimeout(300); return said.join(' | '); }],
  'notFound() after a link': ['/', async (p) => { await p.click('#to-gone'); await p.waitForSelector('h1:text("Not here")'); return 'shown'; }],
  'Link to a page that does not exist': ['/', async (p) => { await p.click('#to-missing'); await p.waitForSelector('h1'); await p.waitForFunction(() => !/Home/.test(document.querySelector('h1')?.textContent)); return p.textContent('h1'); }],
  'Parallel routes': ['/par', async (p) => { await p.click('#to-par-in'); await p.waitForSelector('h1:text("Par in")'); return p.textContent('#side'); }],
@@ -70,8 +95,12 @@ const TRIES = {
  'slow page with no loading.js, under two layouts': ['/deep/one', async (p) => { await p.click('#layout-count'); await p.evaluate(() => { window.__seen = []; new MutationObserver(() => { const t = document.querySelector('h1')?.textContent ?? 'nothing'; if (window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document, { childList: true, subtree: true }); }); await p.click('#to-far'); await p.waitForTimeout(500); const during = await p.locator('h1').allTextContents(); await p.waitForSelector('h1:text("Far")'); return `${during} ${await p.evaluate(() => window.__seen.at(-1))} ${await p.textContent('#layout-count')} ${await p.locator('h1').count()} ${await p.evaluate(() => window.__seen.includes('nothing'))}`; }],
  'leaving while the next page\'s code loads': ['/', async (p) => { const own = await (await p.request.get(p.url())).text(); await p.route(/\/_next\/static\/chunks\/.*\.js/, async (r) => { if (!own.includes(new URL(r.request().url()).pathname)) await new Promise((q) => setTimeout(q, 1000)); await r.continue().catch(() => {}); }); await p.reload(); await p.waitForTimeout(300); await p.click('#to-search'); await p.waitForTimeout(200); await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(1300); return `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`; }],
  'pages are fetched ahead a few at a time, and not those scrolled past': ['/many', async (p) => { const asked = new Set(); const held = []; let hold = true; await p.route(/_rsc/, (r) => { const h = r.request().headers(); const ahead = h['next-router-prefetch'] || h['next-router-segment-prefetch']; if (ahead) asked.add(new URL(r.request().url()).pathname); if (ahead && hold) held.push(r); else r.continue(); }); await p.reload(); await p.waitForTimeout(700); const o = `${asked.size < 10 ? "a few" : asked.size} at once`; await p.evaluate(() => scrollTo(0, 3000)); await p.waitForTimeout(200); await p.evaluate(() => scrollTo(0, 6000)); await p.waitForTimeout(200); await p.click('#many-59'); await p.waitForSelector('h1:text("Post")'); hold = false; for (const r of held) r.continue().catch(() => {}); await p.evaluate(() => scrollTo(0, 0)); for (let i = 0; i < 40 && !asked.has('/shop'); i++) await p.waitForTimeout(100); return `${o} ${asked.has('/posts/30') ? 'one scrolled past was fetched' : 'none scrolled past'}, the rest later ${asked.has('/shop')}`; }],
+ 'page data is asked for at the address the server expects': ['/photos', async (p) => { const kinds = new Set(); const moved = []; p.on('response', (r) => { const h = r.request().headers(); if (!h.rsc) return; for (const name of ['next-url', 'next-router-prefetch', 'next-router-state-tree']) if (h[name]) kinds.add(name); const to = r.headers().location; if (to && new URL(to, r.url()).pathname === new URL(r.url()).pathname) moved.push(to); }); await p.reload(); await p.waitForTimeout(500); await p.click('#photo'); await p.waitForSelector('#in-modal'); await p.goto(new URL('/libs', p.url()).href); await p.waitForTimeout(500); await p.click('#to-drawn'); await p.waitForSelector('h1:text("Slow")'); return `asked in ${kinds.size > 1 ? 'several ways' : 'one way'}, sent elsewhere ${moved.length} times`; }],
  'a link pointed at is fetched before the rest, and links the pointer passes over are not all fetched': ['/many', async (p) => { const asked = new Set(); const held = []; let hold = true; await p.route(/_rsc/, (r) => { const h = r.request().headers(); const ahead = h['next-router-prefetch'] || h['next-router-segment-prefetch']; if (ahead) asked.add(new URL(r.request().url()).pathname); if (ahead && hold) held.push(r); else r.continue(); }); await p.reload(); await p.waitForTimeout(700); await p.hover('#many-3'); await p.waitForTimeout(200); const o = `pointed at: ${asked.has('/posts/3')}`; for (let i = 10; i < 40; i++) await p.hover(`#many-${i}`); await p.waitForTimeout(200); const many = asked.size > 20 ? asked.size : 'a few'; hold = false; for (const r of held) r.continue().catch(() => {}); for (let i = 0; i < 40 && !asked.has('/posts/39'); i++) await p.waitForTimeout(100); return `${o}, passed over: ${many}, the last: ${asked.has('/posts/39')}`; }],
  'pages the server draws are not drawn before a click': ['/a', async (p) => { const drawn = []; p.on('request', (r) => { const h = r.headers(); if (h.rsc && !h['next-router-prefetch']) drawn.push(new URL(r.url()).pathname); }); await p.goto(new URL('/libs', p.url()).href); await p.waitForTimeout(1000); await p.hover('#to-drawn'); await p.waitForTimeout(300); const o = [drawn.splice(0)]; await p.click('#to-drawn'); await p.waitForSelector('h1:text("Slow")'); return JSON.stringify([...o, drawn.filter((x) => x === '/slow')]); }],
+ 'redirect() as the browser draws': leaveBy(['render', 'render-push', 'render-transition'], true),
+ 'redirect() in an event, a transition and a form': leaveBy(['event', 'transition', 'transition-later', 'form'], true),
+ 'a server action that redirects, called each way': leaveBy(['action', 'action-transition', 'action-form']),
  'a link to a page that redirects': ['/libs', async (p) => { await p.click('#layout-count'); await p.click('#to-moved'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(300); const o = [new URL(p.url()).pathname, await p.locator('h1').allTextContents(), await p.textContent('#layout-count')]; await p.goBack(); await p.waitForTimeout(500); return [...o, new URL(p.url()).pathname, await p.locator('h1').allTextContents()].join(' '); }],
  'a row scrolled to while the browser is never idle': ['/a', async (p) => { await p.addInitScript(() => { window.requestIdleCallback = () => 0; }); await p.goto(new URL('/cards', p.url()).href); await p.waitForSelector('article.ready button.ready'); await p.evaluate(() => scrollTo(0, 1e6)); await p.waitForSelector('li:last-child article.ready button.ready'); return 'attached'; }],
  'the rest of a page while the browser is never idle': ['/a', async (p) => { await p.addInitScript(() => { window.requestIdleCallback = (f, o) => (o?.timeout ? setTimeout(() => f({ didTimeout: true, timeRemaining: () => 0 }), o.timeout) : 0); }); await p.goto(new URL('/cards', p.url()).href); await p.waitForFunction(() => document.querySelectorAll('.ready').length === 600); return 'attached'; }],

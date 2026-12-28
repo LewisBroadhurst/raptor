@@ -10,27 +10,27 @@
 // router (links, navigator, layout-router, sequential-call-server) is exported here.
 // Another root layout is loaded as a new document, as in Next.
 // Not here yet: Cache Components.
-import React from 'react';
+import { Component, Fragment, Suspense, startTransition, use, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { flushSync } from 'react-dom';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createFromReadableStream, createTemporaryReferenceSet, loadReply } from 'react-server-dom-webpack/client';
-import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
+import { AppRouterContext, LayoutRouterContext, TemplateContext } from '../shared/lib/app-router-context.shared-runtime';
 import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
-import { ErrorBoundary } from './components/error-boundary';
+import { ErrorBoundary, ErrorBoundaryHandler } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
 import { isRedirectError } from './components/redirect-error';
 import { getRedirectTypeFromError, getURLFromRedirectError } from './components/redirect';
-import { AppRouterAnnouncer } from './components/app-router-announcer';
 import { getParamValueFromCacheKey } from './route-params';
-import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
-import { onCaughtError, onUncaughtError } from './react-client-callbacks/error-boundary-callbacks';
+import DefaultScreen from './components/builtin/global-error';
+import { isNextRouterError } from './components/is-next-router-error';
+import { isBailoutToCSRError } from '../shared/lib/lazy-dynamic/bailout-to-csr';
+import isError from '../lib/is-error';
 import { addBasePath } from './add-base-path';
 import { removeBasePath } from './remove-base-path';
-import { setCacheBustingSearchParam } from './components/router-reducer/set-cache-busting-search-param';
+import { hexHash } from '../shared/lib/hash';
+import { markedSearch } from 'raptor-mark';
 
-const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
-const { LayoutRouterContext, TemplateContext } = Contexts;
 export const IDLE_LINK_STATUS = { pending: false };
 export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
@@ -209,9 +209,7 @@ async function request(url, priority, from, isPrefetch, tree) {
   const without = tree && !page.isStale && (drawn.get(url.pathname) ?? drawn.get(folderOf(url))) ? layoutsOf(tree) : undefined;
   const state = without && encodeURIComponent(JSON.stringify(without));
   if (state?.length < LONGEST) headers['next-router-state-tree'] = state;
-  if (from || isPrefetch || state) {
-    await setCacheBustingSearchParam(to, headers);
-  } else to.search += `${to.search ? '&' : '?'}_rsc`;
+  to.search = await markedSearch(to.search, headers, hexHash);
   const response = await fetch(to, { headers, credentials: 'same-origin', priority });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
   const fixed = response.headers.has('x-nextjs-prerender');
@@ -491,23 +489,47 @@ function Router({ first, globalError }) {
     parentRenderTree: tree, parentTree: tree.tree, parentSegmentPath: null, parentParams: {}, parentLoadingData: null,
     url: href, isActive: true, page,
   }), [tree, page]);
-  React.useEffect(watchHistory, []);
+  useEffect(watchHistory, []);
   const provide = (context, value, children) => jsx(context.Provider, { value, children });
   const content = jsxs(RedirectBoundary, {
-    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
+    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(Announcer, { tree })],
   });
   return jsxs(Fragment, {
     children: [
       jsx(Address, { page }),
       provide(Hooks.PathParamsContext, params, provide(Hooks.PathnameContext, pathname, provide(Hooks.SearchParamsContext, search,
-        provide(Contexts.AppRouterContext, router, provide(LayoutRouterContext, layout,
+        provide(AppRouterContext, router, provide(LayoutRouterContext, layout,
           jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
     ],
   });
 }
 
+/** Tells a screen reader the title of each new page, from the element where Next has it. */
+function Announcer({ tree }) {
+  const said = useRef(null);
+  const last = useRef();
+  useEffect(() => {
+    const place = document.createElement('next-route-announcer');
+    place.style.cssText = 'position:absolute';
+    const text = said.current = Object.assign(document.createElement('div'), { ariaLive: 'assertive', id: '__next-route-announcer__', role: 'alert' });
+    text.style.cssText = 'position:absolute;border:0;height:1px;margin:-1px;padding:0;width:1px;clip:rect(0 0 0 0);overflow:hidden;white-space:nowrap;word-wrap:normal';
+    // In a shadow, away from the site's styles.
+    place.attachShadow({ mode: 'open' }).append(text);
+    document.body.append(place);
+    return () => place.remove();
+  }, []);
+  useEffect(() => {
+    const header = document.querySelector('h1');
+    const title = document.title || header?.innerText || header?.textContent || '';
+    // A screen reader says the first page's title by itself.
+    if (last.current !== undefined && last.current !== title) said.current.textContent = title;
+    last.current = title;
+  }, [tree]);
+  return null;
+}
+
 /** Draws nothing from a redirect until another page is here: drawn again before that, it would only redirect again. */
-class RedirectBoundary extends React.Component {
+class RedirectBoundary extends Component {
   state = { to: null, page: null };
   static getDerivedStateFromError(error) {
     if (!isRedirectError(error)) throw error;
@@ -517,7 +539,7 @@ class RedirectBoundary extends React.Component {
   render() { return this.state.to ? jsx(Redirect, this.state.to) : this.props.children; }
 }
 function Redirect({ href, type }) {
-  React.useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
+  useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
   return null;
 }
 
@@ -580,6 +602,27 @@ export function LoadingBoundaryProvider({ loading, children }) {
   const parent = useContext(LayoutRouterContext);
   return parent === null ? children : jsx(LayoutRouterContext.Provider, { value: { ...parent, parentLoadingData: loading }, children });
 }
+
+// What Next says of an error: as one nothing caught, in the console if an error.js shows it, or
+// nothing if it only steers the page.
+const log = console.error.bind(console); // From before the site can put its own in.
+const isSignal = (error) => isBailoutToCSRError(error) || isNextRouterError(error);
+const onUncaughtError = (error) => { if (!isSignal(error)) reportError(error); };
+function onCaughtError(error, { errorBoundary: by }) {
+  if (by?.constructor === ErrorBoundaryHandler && by.props.errorComponent === DefaultScreen) onUncaughtError(error);
+  else if (!isSignal(error)) log(error);
+}
+export function onRecoverableError(error) {
+  const cause = isError(error) && 'cause' in error ? error.cause : error;
+  if (!isBailoutToCSRError(cause)) reportError(cause);
+}
+export const isRecoverableError = () => false; // Only `next dev` marks any.
+
+// The parts of a page that Next's server tells apart by name. They only draw what is in them.
+export const MetadataBoundary = ({ children }) => children;
+export const ViewportBoundary = ({ children }) => children;
+export const OutletBoundary = ({ children }) => children;
+export const RootLayoutBoundary = ({ children }) => children;
 
 // ---- Links -----------------------------------------------------------------
 
