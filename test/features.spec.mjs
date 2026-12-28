@@ -3,6 +3,27 @@ import http from 'node:http';
 import { expect, test } from '@playwright/test';
 import { KINDS, ORIGINS } from './sites.mjs';
 
+/** Leaves /leave by each of these buttons and then goes back, and tells where that led. `keeps` is what the page has to keep. */
+const leaveBy = (ids, keeps) => ['/a', async (p) => {
+  const o = [];
+  for (const id of ids) {
+    await p.goto(new URL('/a', p.url()).href);
+    await p.goto(new URL('/leave', p.url()).href);
+    await p.waitForTimeout(400);
+    await p.click('#layout-count');
+    const before = await p.evaluate(() => history.length);
+    await p.click(`#${id}`);
+    const at = async () => `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`;
+    await p.waitForSelector('h1:text("B")', { timeout: 3000 }).catch(() => {});
+    await p.waitForTimeout(300);
+    o.push(`${id}: ${await at()}${keeps ? ` ${await p.textContent('#layout-count')}, history ${await p.evaluate(() => history.length) - before}` : ''}`);
+    await p.goBack();
+    await p.waitForTimeout(500);
+    o.push(await at());
+  }
+  return o.join(' | ');
+}];
+
 // name: [address, what to do and report, when to start, browser options]
 const TRIES = {
  'Links and layouts keep their state': ['/', async (p) => { await p.click('#layout-count'); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); return p.textContent('#layout-count'); }],
@@ -64,6 +85,9 @@ const TRIES = {
  'leaving while the next page\'s code loads': ['/', async (p) => { const own = await (await p.request.get(p.url())).text(); await p.route(/\/_next\/static\/chunks\/.*\.js/, async (r) => { if (!own.includes(new URL(r.request().url()).pathname)) await new Promise((q) => setTimeout(q, 1000)); await r.continue().catch(() => {}); }); await p.reload(); await p.waitForTimeout(300); await p.click('#to-search'); await p.waitForTimeout(200); await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(1300); return `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`; }],
  'pages are fetched ahead a few at a time, and not those scrolled past': ['/many', async (p) => { const asked = new Set(); const held = []; let hold = true; await p.route(/_rsc/, (r) => { const h = r.request().headers(); const ahead = h['next-router-prefetch'] || h['next-router-segment-prefetch']; if (ahead) asked.add(new URL(r.request().url()).pathname); if (ahead && hold) held.push(r); else r.continue(); }); await p.reload(); await p.waitForTimeout(700); const o = `${asked.size < 10 ? "a few" : asked.size} at once`; await p.evaluate(() => scrollTo(0, 3000)); await p.waitForTimeout(200); await p.evaluate(() => scrollTo(0, 6000)); await p.waitForTimeout(200); await p.click('#many-59'); await p.waitForSelector('h1:text("Post")'); hold = false; for (const r of held) r.continue().catch(() => {}); await p.evaluate(() => scrollTo(0, 0)); for (let i = 0; i < 40 && !asked.has('/shop'); i++) await p.waitForTimeout(100); return `${o} ${asked.has('/posts/30') ? 'one scrolled past was fetched' : 'none scrolled past'}, the rest later ${asked.has('/shop')}`; }],
  'pages the server draws are not drawn before a click': ['/a', async (p) => { const drawn = []; p.on('request', (r) => { const h = r.headers(); if (h.rsc && !h['next-router-prefetch']) drawn.push(new URL(r.url()).pathname); }); await p.goto(new URL('/libs', p.url()).href); await p.waitForTimeout(1000); await p.hover('#to-drawn'); await p.waitForTimeout(300); const o = [drawn.splice(0)]; await p.click('#to-drawn'); await p.waitForSelector('h1:text("Slow")'); return JSON.stringify([...o, drawn.filter((x) => x === '/slow')]); }],
+ 'redirect() as the browser draws': leaveBy(['render', 'render-push', 'render-transition'], true),
+ 'redirect() in an event, a transition and a form': leaveBy(['event', 'transition', 'transition-later', 'form'], true),
+ 'a server action that redirects, called each way': leaveBy(['action', 'action-transition', 'action-form']),
  'a link to a page that redirects': ['/libs', async (p) => { await p.click('#layout-count'); await p.click('#to-moved'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(300); const o = [new URL(p.url()).pathname, await p.locator('h1').allTextContents(), await p.textContent('#layout-count')]; await p.goBack(); await p.waitForTimeout(500); return [...o, new URL(p.url()).pathname, await p.locator('h1').allTextContents()].join(' '); }],
  'React.Children': ['/libs', async (p) => { await p.waitForSelector('#kids:not(:empty)'); return p.textContent('#kids'); }],
  'a list drawn into a library\'s own document': ['/libs', async (p) => { for (let i = 0; i < 5; i++) { await p.click('#order'); await p.waitForTimeout(100); } return p.textContent('#orders'); }],
