@@ -280,12 +280,14 @@ function work(until, onlyNear) {
 	schedule();
 }
 
-// Safari has no requestIdleCallback.
+// Safari has no requestIdleCallback. And on a slow device, a page that always
+// moves is never idle: then this much is done every so often.
 const IDLE = 20;
+const PATIENCE = { timeout: 300 };
 const rest = STRESS
 	? fn => setTimeout(fn, Math.max(0, 400 - performance.now()))
 	: typeof requestIdleCallback == 'function'
-		? requestIdleCallback
+		? fn => requestIdleCallback(fn, PATIENCE)
 		: fn => setTimeout(fn, 30);
 
 function schedule() {
@@ -315,7 +317,7 @@ function schedule() {
 		rest(left => {
 			resting = false;
 			// Slices, not one long go: input is let in between them.
-			idle = performance.now() + (left ? left.timeRemaining() : IDLE);
+			idle = performance.now() + (left && !left.didTimeout ? left.timeRemaining() : IDLE);
 			work(performance.now() + SLICE);
 		});
 	}
