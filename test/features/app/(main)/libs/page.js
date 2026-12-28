@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Answer, Fold, FoldPanel, Keyed, Kids, List, Render, ShortProps, Swipe } from './libs';
+import { Answer, Fold, FoldPanel, Keyed, Kids, List, Render, Rows, ShortProps, Swipe } from './libs';
 import { Tag } from './tag';
 
 async function Slow() {
@@ -27,6 +27,7 @@ export default function Page() {
       <Link id="to-drawn" href="/slow">Drawn on request</Link>
       <Link prefetch={true} href="/search?q=whole">Fetched whole</Link>
       <List />
+      <Rows />
       <Fold><FoldPanel /></Fold>
       <Kids />
       <Answer />

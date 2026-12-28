@@ -1,5 +1,6 @@
 import { EMPTY_OBJ, MODE_HYDRATE, NULL } from './constants';
 import { commitRoot, diff } from './diff/index';
+import { begin, flush } from './diff/later';
 import { createVNode, Fragment } from './create-element';
 import options from './options';
 import { urgently } from './component';
@@ -64,7 +65,13 @@ export function render(vnode, parentDom) {
 		return;
 	}
 	urgently(() => {
-		draw(commitQueue, refQueue);
+		const end = begin(oldVNode);
+		try {
+			draw(commitQueue, refQueue);
+		} finally {
+			flush();
+			end();
+		}
 		// Flush all queued effects
 		commitRoot(commitQueue, root, refQueue);
 	});

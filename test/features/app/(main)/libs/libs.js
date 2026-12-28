@@ -1,5 +1,5 @@
 'use client';
-import { Children, cloneElement, createContext, createElement, isValidElement, useContext, useEffect, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Children, cloneElement, Component, createContext, createElement, createRef, isValidElement, useContext, useEffect, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 // As Base UI does: an element from a server component can arrive wrapped, and toArray unwraps it.
@@ -84,6 +84,46 @@ export function FoldPanel() {
   return <div id="panel" {...props} ref={(x) => { props.ref.current = x; if (x) x.seen = seen.current; }}>Inside</div>;
 }
 
+// Tries to stop a scroll. React only lets the end of a touch be stopped.
+export function Swipe() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const seen = useRef([]);
+  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
+  return (
+    <>
+      <button id="swap" onClick={next}>Swap</button>
+      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
+    </>
+  );
+}
+
+// As Motion's layout rows do: each measures itself just before the page changes, to move from there after.
+const STACKS = ['abcd', 'dcba', 'dcxba', 'cba', 'cba', 'acb', ''];
+class Row extends Component {
+  box = createRef();
+  getSnapshotBeforeUpdate() {
+    const list = this.box.current.closest('#rows');
+    return `${this.props.name}${this.box.current.getBoundingClientRect().top - list.getBoundingClientRect().top}/${list.innerText.replace(/\s/g, '')}`;
+  }
+  componentDidUpdate(_, __, was) { this.props.seen.push(was); }
+  render() {
+    const { name, step } = this.props;
+    // The fourth step only changes what is in the rows, the first of which grows.
+    return <div ref={this.box} title={step} style={{ height: step > 3 && name === 'c' ? 50 : 20 }}>{name}{step > 3 && <i>{step}</i>}</div>;
+  }
+}
+export function Rows() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const [seen] = useState([]);
+  const row = (name) => <Row key={name} name={name} step={step} seen={seen} />;
+  return (
+    <>
+      <button id="reorder" onClick={() => { seen.length = 0; next(); }}>Reorder</button>
+      <div id="rows" ref={(x) => { if (x) x.seen = seen; }}>{[...STACKS[step]].map((name) => (name === 'b' ? <section key={name}>{row(name)}</section> : row(name)))}</div>
+    </>
+  );
+}
+
 // An answer that comes in many small pieces, and a button pressed while one of them is about to be drawn.
 let draws = 0;
 export function Answer() {
@@ -103,19 +143,6 @@ export function Answer() {
     button.current.title = `${first < 10 ? 'drawn together' : `drawn ${first} times`}, ${button.current.textContent.length}`;
   };
   return <><button id="read" onClick={() => setTimeout(read)}>Read</button><button id="answer" ref={button} onClick={() => setPresses(presses + 1)}>{presses}{text}</button></>;
-}
-
-// Tries to stop a scroll. React only lets the end of a touch be stopped.
-export function Swipe() {
-  const [step, next] = useReducer((n) => n + 1, 0);
-  const seen = useRef([]);
-  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
-  return (
-    <>
-      <button id="swap" onClick={next}>Swap</button>
-      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
-    </>
-  );
 }
 
 // As Once UI does: props with one-letter names, here every one there is. Raptor's own must not clash with them.

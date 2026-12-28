@@ -1,0 +1,3 @@
+import Link from 'next/link'; import { cookies } from 'next/headers'; import { revalidatePath } from 'next/cache'; import Refresh from './refresh';
+// Counts for each visitor how often the server draws this layout.
+export default async function L({ children }) { const who = (await cookies()).get('who')?.value; const draws = (globalThis.__draws ??= {}); draws[who] = (draws[who] ?? 0) + 1; return <section>{[1, 2, 3].map((i) => <Link key={i} id={`acct-${i}`} href={`/acct/${i}`}>{i} </Link>)}<p id="drawn">{draws[who]}</p><Refresh /><form action={async () => { 'use server'; revalidatePath('/acct', 'layout'); }}><button id="acct-save">save</button></form>{children}</section>; }

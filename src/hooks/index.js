@@ -44,6 +44,94 @@ function rehearse(state, action) {
 	return true;
 }
 
+/** Makes a transition wait until `c` is drawn. */
+function hold(c, t) {
+	release(c);
+	t.n++;
+	c._held = t;
+}
+
+// What `useTransition` set since the last frame: the states, and who set them.
+let late;
+
+/** Keeps a state's changes back until "pending" is on screen. */
+function putOff(state, t) {
+	if (!late) {
+		const group = (late = { states: new Set(), from: new Set() });
+		afterNextFrame(() => drawLate(group), LATE_TIMEOUT);
+	}
+	const old = state._late;
+	if (!old) {
+		state._base = (state._nextValue || state._value)[0];
+		state._actions = [];
+	} else if (old != late) {
+		// That one still waits for its code. What it set now goes along with this.
+		old.states.forEach(s => {
+			late.states.add(s);
+			s._late = late;
+		});
+		old.from.forEach(f => late.from.add(f));
+		old.states.clear();
+		old.from.clear();
+	}
+	late.states.add(state);
+	state._late = late;
+	waitForLate(t);
+}
+
+/** What an action set last may still be held back: it isn't over before that shows. */
+export function waitForLate(t) {
+	if (late && !late.from.has(t)) {
+		late.from.add(t);
+		t.n++;
+	}
+}
+
+/** Gives an error to the nearest boundary above `vnode`. */
+export function fail(error, vnode) {
+	try {
+		options._catchError(error, vnode);
+	} catch (e) {
+		reportError(e);
+	}
+}
+
+/** Draws it all at once, when all the code it shows is here. */
+function drawLate(group) {
+	if (late == group) late = null;
+	const states = [...group.states].filter(s => s._component.__hooks);
+	const values = states.map(s => {
+		try {
+			return s._actions.reduce((value, action) => s._reducer(value, action), s._base);
+		} catch (e) {
+			fail(e, s._component._vnode);
+			return s._base;
+		}
+	});
+	const waits = values.map(v => settle(v)).filter(Boolean);
+	if (waits.length) return void Promise.all(waits).then(() => drawLate(group));
+
+	const all = { n: 1, done: [] };
+	group.from.forEach(t => {
+		// "Pending" goes in the same draw, unless another component can keep it.
+		if (
+			t.n == 1 &&
+			t.done.length == 1 &&
+			states.every(s => s._component == t.late)
+		)
+			finish(t);
+		else all.done.push(() => finish(t));
+	});
+	states.forEach((s, i) => {
+		s._late = s._base = s._actions = null;
+		if (ObjectIs((s._nextValue || s._value)[0], values[i])) return;
+		s._nextValue = [values[i], s._value[1]];
+		hold(s._component, all);
+		s._component.setState({});
+	});
+	finish(all);
+}
+
 /** @type {number} */
 let currentHook = 0;
 
@@ -73,6 +161,8 @@ let oldBeforeUnmount = options.unmount;
 // the callback is invoked after the next frame. 35ms is based on a 30hz
 // refresh rate, which is the minimum rate for a smooth user experience.
 const RAF_TIMEOUT = 35;
+// Longer than a slow phone takes to draw "pending". For hidden tabs, which have no frames.
+export const LATE_TIMEOUT = 250;
 let prevRaf;
 
 // As in React, effects left from the last update run before the next one starts.
@@ -167,6 +257,7 @@ options.unmount = vnode => {
 	if (oldBeforeUnmount) oldBeforeUnmount(vnode);
 
 	const c = vnode._component;
+	if (c) release(c);
 	if (c && c.__hooks) {
 		let hasErrored, errorParent;
 		c.__hooks._list.some(s => {
@@ -255,18 +346,22 @@ export function useReducer(reducer, initialState, init) {
 
 			action => {
 				if (rehearse(hookState, action)) return;
+
+				const t = transition.current;
+				const isLate = t && t.late && !transition.sync;
+				if (isLate) putOff(hookState, t);
+				// Run again in order after the late ones before it, as in React.
+				if (hookState._late) hookState._actions.push(action);
+				if (isLate) return;
+
 				const currentValue = (hookState._nextValue || hookState._value)[0];
 				const nextValue = hookState._reducer(currentValue, action);
 
 				if (!ObjectIs(currentValue, nextValue)) {
 					hookState._nextValue = [nextValue, hookState._value[1]];
-					if (transition.current) {
-						release(hookState._component);
-						transition.current.n++;
-						hookState._component._held = transition.current;
-					}
+					if (t) hold(hookState._component, t);
 					// Until then what is on screen stays, as in React.
-					if (transition.current || transition.sync) whenReady(hookState);
+					if (t || transition.sync) whenReady(hookState);
 					else hookState._component.setState({});
 				}
 			}
@@ -473,7 +568,12 @@ let rootId = 0;
 export function release(c) {
 	const t = c._held;
 	c._held = null;
-	if (t && !--t.n) t.done.splice(0).forEach(f => f());
+	if (t) finish(t);
+}
+
+/** One less for a transition to wait for. */
+export function finish(t) {
+	if (!--t.n) t.done.splice(0).forEach(f => f());
 }
 
 /** @type {() => string} */
@@ -564,14 +664,15 @@ let HAS_RAF = typeof requestAnimationFrame == 'function';
  * even if RAF doesn't fire (for example if the browser tab is not visible)
  *
  * @param {() => void} callback
+ * @param {number} [wait]
  */
-function afterNextFrame(callback) {
+export function afterNextFrame(callback, wait = RAF_TIMEOUT) {
 	const done = () => {
 		clearTimeout(timeout);
 		if (HAS_RAF) cancelAnimationFrame(raf);
 		setTimeout(callback);
 	};
-	const timeout = setTimeout(done, RAF_TIMEOUT);
+	const timeout = setTimeout(done, wait);
 	// `var`: a synchronous rAF makes `done` read it before it is assigned.
 	var raf = HAS_RAF && requestAnimationFrame(done);
 }
