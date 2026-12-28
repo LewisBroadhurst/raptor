@@ -8,7 +8,7 @@ import { commitRoot } from './diff/index';
 // own, with its own refs and effects:
 //   - nothing in it needs code: it is left alone until something changes it
 //   - on screen: attached first, as soon as its own code is here
-//   - the rest: attached when the browser is idle
+//   - the rest: attached when the browser is idle, or once scrolled to
 // Input attaches what it lands on at once. A press on a button whose code is
 // still downloading is kept, and made when the button can answer.
 // A component that changes waits for the parts inside it: they have to be
@@ -26,6 +26,8 @@ let half, // the part that is partly attached
 	deadline = Infinity,
 	posted,
 	resting,
+	idle = 0, // until when the browser has nothing better to do
+	eye, // tells when a part comes on screen
 	press,
 	urgent = -1e9, // when the reader last did something
 	channel;
@@ -40,7 +42,23 @@ export const attaching = () => running;
 /** Leaves the rest of the running part for a later slice. */
 export const park = (fn, args) => running.steps.push(fn, args);
 
-const ready = p => (p.near ? near : far).add(p);
+function ready(p) {
+	(p.near ? near : far).add(p);
+	if (p.near) return;
+	p.dom._part = p;
+	(eye ||= new IntersectionObserver(seen)).observe(p.dom);
+}
+
+function seen(entries) {
+	for (const { isIntersecting, target } of entries) {
+		if (isIntersecting) {
+			const p = target._part;
+			p.near = true;
+			if (far.delete(p)) near.add(p);
+		}
+	}
+	schedule();
+}
 
 /** Notes `p` on the component around it, that one on the next, and so on up to one already noted. */
 function add(p) {
@@ -262,10 +280,14 @@ function work(until, onlyNear) {
 	schedule();
 }
 
+// Safari has no requestIdleCallback. And on a slow device, a page that always
+// moves is never idle: then this much is done every so often.
+const IDLE = 20;
+const PATIENCE = { timeout: 300 };
 const rest = STRESS
 	? fn => setTimeout(fn, Math.max(0, 400 - performance.now()))
 	: typeof requestIdleCallback == 'function'
-		? requestIdleCallback
+		? fn => requestIdleCallback(fn, PATIENCE)
 		: fn => setTimeout(fn, 30);
 
 function schedule() {
@@ -275,6 +297,7 @@ function schedule() {
 			INPUT.forEach(e => removeEventListener(e, onInput, true));
 			channel.port1.close();
 			channel = null;
+			if (eye) eye.disconnect();
 		}
 		return;
 	}
@@ -282,17 +305,19 @@ function schedule() {
 		channel = new MessageChannel();
 		channel.port1.onmessage = () => {
 			posted = false;
-			work(performance.now() + SLICE, true);
+			work(performance.now() + SLICE, performance.now() > idle);
 		};
 		INPUT.forEach(e => addEventListener(e, onInput, true));
 	}
-	if (next(true)) {
+	if (next(performance.now() > idle)) {
 		if (!posted) channel.port2.postMessage(0);
 		posted = true;
 	} else if (!resting && next()) {
 		resting = true;
-		rest(() => {
+		rest(left => {
 			resting = false;
+			// Slices, not one long go: input is let in between them.
+			idle = performance.now() + (left && !left.didTimeout ? left.timeRemaining() : IDLE);
 			work(performance.now() + SLICE);
 		});
 	}
