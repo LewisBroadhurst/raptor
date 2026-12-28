@@ -36,8 +36,11 @@ export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
 const HAS_LOADING = 4; // Next's PrefetchHint for a segment with a loading.js
 const PATIENCE = 100; // ms a page may take before its loading.js is asked for by itself
+const AT_ONCE = 4; // pages fetched ahead at a time, as in Next
+const STUCK = 5000; // ms before a page fetched ahead no longer holds up the next
 const WHOLE = ['full', 'prefetch', 'navigation']; // kinds of prefetch that ask for all of a page
-const never = new Promise(() => {});
+// Waiting on this never ends. A real promise would keep every page that ever waited on it.
+const never = { then() {} };
 
 // ---- Pages -----------------------------------------------------------------
 
@@ -166,6 +169,8 @@ async function request(url, priority, from, isPrefetch) {
   } else to.search += `${to.search ? '&' : '?'}_rsc`;
   const response = await fetch(to, { headers, credentials: 'same-origin', priority });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
+  // What is fetched ahead is on the line until its end, which comes after the start of the page can be read.
+  const done = priority && response.clone().body.pipeTo(new WritableStream()).catch(() => {});
   const root = await decode(response.body);
   if (root.b !== build || root.n !== undefined || !root.t) return null;
   let href;
@@ -174,7 +179,7 @@ async function request(url, priority, from, isPrefetch) {
     at.searchParams.delete('_rsc');
     href = at.pathname + at.search;
   }
-  return { root, href, fixed: response.headers.has('x-nextjs-prerender') };
+  return { root, href, done, fixed: response.headers.has('x-nextjs-prerender') };
 }
 
 /** `from` is the page on screen, for a route that shows over it, such as a photo in a dialog. */
@@ -201,7 +206,7 @@ function loadAhead(url, from) {
   const at = url.pathname + url.search;
   const as = (key, over) => (getFetched(key) ?? getFetched(`${key}#`))?.answer ?? keep(`${key}#`, request(url, 'low', over, true), 300_000);
   const plain = as(at);
-  if (from) plain.then((answer) => answer?.root.i && as(`${at} ${from}`, from));
+  return plain.then((answer) => (from && answer?.root.i ? as(`${at} ${from}`, from) : answer));
 }
 
 const getFetched = (at) => {
@@ -255,6 +260,7 @@ function open(url, { write, scroll = false, link = null, fresh = false, from, id
     waiting = false;
     if (!answer) {
       if (write === 'push') location.assign(url); else location.replace(url);
+      setTimeout(fetchWanted, 1000); // This page stays if it was a file to download.
       return never;
     }
     const { root, fixed } = answer;
@@ -335,11 +341,10 @@ export const refresh = () => {
   return open(new URL(location.href), { write: 'replace', fresh: true, from: page.under });
 };
 
-const prefetch = (href, options) => {
+const fetchAhead = (href, options) => {
   const url = new URL(addBasePath(href), location.href);
   if (url.origin !== location.origin || navigator.connection?.saveData) return;
-  if (WHOLE.includes(options?.kind)) load(url, 'low', under());
-  else loadAhead(url, under());
+  return WHOLE.includes(options?.kind) ? load(url, 'low', under()) : loadAhead(url, under());
 };
 
 export const router = {
@@ -347,7 +352,8 @@ export const router = {
   forward: () => history.forward(),
   push: (href, options) => navigate(href, 'push', options?.scroll === false ? NO_SCROLL : 0),
   replace: (href, options) => navigate(href, 'replace', options?.scroll === false ? NO_SCROLL : 0),
-  prefetch, refresh: () => void refresh(), hmrRefresh: refresh, bfcacheId: '0',
+  prefetch: (href, options) => void fetchAhead(href, options),
+  refresh: () => void refresh(), hmrRefresh: refresh, bfcacheId: '0',
 };
 
 // ---- History ---------------------------------------------------------------
@@ -398,6 +404,7 @@ function Address({ page }) {
     remember(visited, page.id, page, 30);
     page.isShown = true;
     page.onShow?.();
+    setTimeout(fetchWanted); // Once the links of the page before are gone.
     if (!page.write) return;
     const state = { ...(page.write === 'first' ? history.state : null), __NA: true, __raptor: page.id };
     const push = page.write === 'push' && hrefOf(location) !== page.href;
@@ -525,9 +532,26 @@ export function LoadingBoundaryProvider({ loading, children }) {
 // ---- Links -----------------------------------------------------------------
 
 const links = new WeakMap();
+const wanted = new Set(); // links in view whose page hasn't been asked for yet
+let coming = 0;
 const inView = typeof IntersectionObserver === 'function' && new IntersectionObserver((entries) => {
-  for (const { target, isIntersecting } of entries) if (isIntersecting) prefetch(...links.get(target));
+  for (const { target, isIntersecting } of entries) {
+    if (isIntersecting && links.has(target)) wanted.add(target); else wanted.delete(target);
+  }
+  fetchWanted();
 }, { rootMargin: '200px' });
+
+/** Fetches the pages of links in view, a few at a time, and none while the reader waits for a page. */
+function fetchWanted() {
+  for (const link of wanted) {
+    if (coming >= AT_ONCE || waiting || !page.isShown) return;
+    wanted.delete(link);
+    const next = () => { coming--; fetchWanted(); };
+    coming++;
+    // Async, as an address can be malformed. One that never comes gives up its place.
+    Promise.race([(async () => (await fetchAhead(...links.get(link)))?.done)(), new Promise((done) => setTimeout(done, STUCK))]).then(next, next);
+  }
+}
 
 export function mountLinkInstance(element, href, _router, stage, enabled, setOptimisticLinkStatus) {
   if (enabled) {
@@ -539,11 +563,12 @@ export function mountLinkInstance(element, href, _router, stage, enabled, setOpt
 export const mountFormInstance = (element, href) => mountLinkInstance(element, href, null, 0, true, null);
 export function unmountPrefetchableInstance(element) {
   links.delete(element);
+  wanted.delete(element);
   if (inView) inView.unobserve(element);
 }
 export function unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; }
 export const setLinkForCurrentNavigation = (link) => startTransition(() => markLink(link));
-export const onNavigationIntent = (element) => links.has(element) && prefetch(...links.get(element));
+export const onNavigationIntent = (element) => links.has(element) && fetchAhead(...links.get(element));
 export function onLinkVisibilityChanged() {}
 export function pingVisibleLinks() {}
 
