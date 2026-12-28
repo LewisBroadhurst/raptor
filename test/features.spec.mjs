@@ -7,8 +7,11 @@ import { KINDS, ORIGINS } from './sites.mjs';
 const leaveBy = (ids, keeps) => ['/a', async (p) => {
   const o = [];
   for (const id of ids) {
-    await p.goto(new URL('/a', p.url()).href);
-    await p.goto(new URL('/leave', p.url()).href);
+    // Not as new documents: that cancels what a page still fetches ahead, and WebKit counts each of those as an error of the page.
+    for (const [to, title] of [['/a', 'A'], ['/leave', 'Leave']]) {
+      await p.evaluate((x) => window.next.router.push(x), to);
+      await p.waitForSelector(`h1:text-is("${title}")`);
+    }
     await p.waitForTimeout(400);
     await p.click('#layout-count');
     const before = await p.evaluate(() => history.length);
