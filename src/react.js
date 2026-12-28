@@ -22,7 +22,7 @@ import {
 	toVNode
 } from './core/react-nodes';
 import { VNODE_MARKER } from './core/constants';
-import { finish, hurry } from './core/slice';
+import { hurry } from './core/slice';
 import { Children } from './compat/Children';
 import { forwardRef } from './compat/forwardRef';
 import { memo } from './compat/memo';
@@ -346,7 +346,6 @@ export const Compiler = {
 };
 
 function flushSync(fn) {
-	finish();
 	hurry();
 	const { debounceRendering } = options;
 	let flush;
