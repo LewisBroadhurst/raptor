@@ -142,8 +142,7 @@ let afterPaintEffects = [];
  * Passive (useEffect) hook states of unmounted components whose cleanup is
  * still pending. Deferred to the after-paint flush to match React, which runs
  * passive destroys after the commit has painted, unless a rerender is queued
- * before that (see #5410). A cleanup that throws in that earlier run stays
- * here, rethrowing, for the paint flush to report. Each state's `_passive`
+ * before that (see #5410). Each state's `_passive`
  * holds the surviving component its errors should be routed to.
  * @type {Array<import('./internal').EffectHookState>}
  */
@@ -546,30 +545,17 @@ export function useId() {
 /**
  * Unmounted components' passive cleanups run before any new passive effect,
  * mirroring React running all destroys before any create.
- * @param {number} [isPaint] Set by the paint flush. The render queue calls
- * this without it, and leaves errors for the paint flush to report.
  */
-function flushUnmountCleanups(isPaint) {
-	let state,
-		deferred = [];
+function flushUnmountCleanups() {
+	let state;
 	while ((state = unmountCleanups.shift())) {
 		try {
 			invokeCleanup(state);
 		} catch (e) {
-			if (isPaint) {
-				state = /** @type {any} */ (state._passive);
-				options._catchError(e, { _parent: state && state._vnode });
-			} else {
-				// Rethrow from the paint flush, so the error is routed there
-				// rather than out of the render queue.
-				state._cleanup = () => {
-					throw e;
-				};
-				deferred.push(state);
-			}
+			state = /** @type {any} */ (state._passive);
+			options._catchError(e, { _parent: state && state._vnode });
 		}
 	}
-	unmountCleanups = deferred;
 }
 
 /**
@@ -579,7 +565,7 @@ function flushAfterPaintEffects() {
 	// The loop picks up components unmounted by an effect we just invoked, which
 	// don't necessarily schedule a flush of their own.
 	do {
-		flushUnmountCleanups(1);
+		flushUnmountCleanups();
 
 		// Every cleanup before any effect: one that empties a shared store is
 		// followed by all of those that fill it.
