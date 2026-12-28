@@ -105,6 +105,19 @@ export function Answer() {
   return <><button id="read" onClick={() => setTimeout(read)}>Read</button><button id="answer" ref={button} onClick={() => setPresses(presses + 1)}>{presses}{text}</button></>;
 }
 
+// Tries to stop a scroll. React only lets the end of a touch be stopped.
+export function Swipe() {
+  const [step, next] = useReducer((n) => n + 1, 0);
+  const seen = useRef([]);
+  const on = step < 2 ? (e) => { e.preventDefault(); seen.current.push(`${e.type} ${step}`); } : undefined;
+  return (
+    <>
+      <button id="swap" onClick={next}>Swap</button>
+      <div id="swipe" ref={(x) => { if (x) x.seen = seen.current; }} onWheel={on} onWheelCapture={on} onTouchStart={on} onTouchStartCapture={on} onTouchMove={on} onTouchMoveCapture={on} onTouchEnd={on}>Swipe</div>
+    </>
+  );
+}
+
 // As Once UI does: props with one-letter names, here every one there is. Raptor's own must not clash with them.
 const LETTERS = [...'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$'];
 function Short(props) {

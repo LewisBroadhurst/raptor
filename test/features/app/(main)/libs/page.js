@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
-import { Answer, Fold, FoldPanel, Kids, List, Render, ShortProps } from './libs';
+import { Answer, Fold, FoldPanel, Kids, List, Render, ShortProps, Swipe } from './libs';
 import { Tag } from './tag';
 
 async function Slow() {
@@ -31,6 +31,7 @@ export default function Page() {
       <Kids />
       <Answer />
       <ShortProps />
+      <Swipe />
     </>
   );
 }

@@ -37,7 +37,8 @@ const NO_SCROLL = 1;
 const HAS_LOADING = 4; // Next's PrefetchHint for a segment with a loading.js
 const PATIENCE = 100; // ms a page may take before its loading.js is asked for by itself
 const WHOLE = ['full', 'prefetch', 'navigation']; // kinds of prefetch that ask for all of a page
-const never = new Promise(() => {});
+// Waiting on this never ends. A real promise would keep every page that ever waited on it.
+const never = { then() {} };
 
 // ---- Pages -----------------------------------------------------------------
 

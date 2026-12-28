@@ -18,6 +18,10 @@ function setStyle(style, key, value) {
 
 const CAPTURE_REGEX = /(PointerCapture)$|Capture$/i;
 
+// As in React, these can't stop a scroll, so the browser starts one without
+// waiting for the page's code.
+const PASSIVE = /^on(Wheel|Touch(Start|Move))$/;
+
 // A logical clock to solve issues like https://github.com/preactjs/preact/issues/3927.
 // When the DOM performs an event it leaves micro-ticks in between bubbling up which means that
 // an event can trigger on a newly reated DOM-node while the event bubbles up.
@@ -84,6 +88,8 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 			// times.
 			(dom._attached || (dom._attached = {}))[name] = eventClock;
 			useCapture = name != (name = name.replace(CAPTURE_REGEX, '$1'));
+			if (PASSIVE.test(name))
+				useCapture = { capture: useCapture, passive: true };
 
 			// Infer correct casing for DOM built-in events: `onClick` -> `click`.
 			// Only names starting with an uppercase letter are lowercased, so
