@@ -247,7 +247,10 @@ function runEffects(commitQueue, early) {
 /** @type {(vnode: import('./internal').VNode) => void} */
 options.unmount = vnode => {
 	const c = vnode._component;
-	if (c) release(c);
+	if (c) {
+		if (c._onResolve) c._onResolve();
+		release(c);
+	}
 	if (c && c.__hooks) {
 		let hasErrored, errorParent;
 		c.__hooks._list.some(s => {

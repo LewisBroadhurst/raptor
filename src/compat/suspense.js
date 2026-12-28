@@ -1,4 +1,4 @@
-import { Component, Fragment, createElement, options } from 'preact';
+import { Component, Fragment, createElement } from 'preact';
 import {
 	COMPONENT_FORCE,
 	MODE_HYDRATE,
@@ -15,62 +15,6 @@ function Boundary(props) {
 	return props.children;
 }
 Boundary._boundary = true;
-
-function initSuspenseHooks() {
-	const oldCatchError = options._catchError;
-	options._catchError = (error, newVNode, oldVNode, errorInfo) => {
-		if (error && error.then) {
-			/** @type {import('./internal').Component} */
-			let component;
-			let vnode = newVNode;
-			const c = newVNode._component;
-			// The effects of this draw are off: the next one sets them up again.
-			if (c && c.__hooks) {
-				c.__hooks._pendingEffects = c._renderCallbacks = [];
-				c.__hooks._list.forEach(hook => (hook._pendingArgs = UNDEFINED));
-			}
-			const drawLater = () => {
-				// It still has its place among its siblings.
-				newVNode._original = oldVNode._original || 1;
-				const retry = () => c._parentDom && c.forceUpdate();
-				error.then(retry, retry);
-			};
-
-			// A page change that isn't ready: keep the page on screen.
-			if (c && c._held && oldVNode && oldVNode._component) {
-				c._threw = 1;
-				return drawLater();
-			}
-
-			while ((vnode = vnode._parent)) {
-				if ((component = vnode._component) && component._childDidSuspend) {
-					// A component that suspends before ever committing has no state
-					// worth keeping; mounted ones keep their hooks while parked.
-					if (oldVNode && !oldVNode._component)
-						c.__hooks = UNDEFINED;
-					// Only the root is above it, with nothing to show meanwhile. The page
-					// stays, and so does this place: as it was, or empty if it is new.
-					if (component.props._isRoot && !(newVNode._flags & MODE_HYDRATE))
-						return drawLater();
-					// Don't call oldCatchError if we found a Suspense
-					return component._childDidSuspend(error, newVNode);
-				}
-			}
-		}
-		oldCatchError(error, newVNode, oldVNode, errorInfo);
-	};
-
-	const oldUnmount = options.unmount;
-	options.unmount = vnode => {
-		/** @type {import('./internal').Component} */
-		const component = vnode._component;
-		if (component && component._onResolve) {
-			component._onResolve();
-		}
-
-		if (oldUnmount) oldUnmount(vnode);
-	};
-}
 
 function detachedClone(vnode, detachedParent, parentDom) {
 	if (vnode) {
@@ -139,10 +83,7 @@ function removeOriginal(vnode, detachedParent, originalParent) {
 	return vnode;
 }
 
-// having custom inheritance instead of a class here saves a lot of bytes
 function createSuspense() {
-	initSuspenseHooks();
-
 	function Suspense() {
 		// we do not call super here to golf some bytes...
 		this._pendingSuspensionCount = 0;
