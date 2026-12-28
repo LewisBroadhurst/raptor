@@ -11,6 +11,7 @@ export const KINDS = ['react', 'raptor'];
 const first = Number(process.env.PORT ?? 4700);
 export const PORTS = [first, first + 1];
 export const DEV_PORT = first + 10;
+export const WEBPACK_PORT = first + 11;
 const pkg = JSON.parse(readFileSync(path.join(here, 'features/package.json'), 'utf8'));
 export const NEXT_VERSION = process.env.NEXT_VERSION ?? pkg.dependencies.next;
 export const ORIGINS = PORTS.map((port) => `http://localhost:${port}`);
