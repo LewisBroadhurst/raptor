@@ -148,16 +148,17 @@ if (router) {
   const original = (file) => [`${file}.browser.js`, `${file}.next.js`, `${file}.js`].find((f) => existsSync(f));
   // Built twice. The first go finds what is taken from React's packages, and which of Next's files
   // ask for another with `require`: the second imports those, which needs no wrapper around each file.
+  // And what each file gives out, for one plain list of that.
   const required = [];
   const taken = {};
+  const given = [];
   const bundle = async (isFirst) => (await build({
     stdin: {
       contents: [
         `import * as router from 'raptor-router';`,
         ...PACKED.map((file, i) => `import * as m${i} from ${JSON.stringify(path.join(esm, file))};`),
-        `const all = [router, ${PACKED.map((_, i) => `m${i}`).join(', ')}];`,
-        `for (const m of all) Object.defineProperty(m, '__esModule', { value: true });`,
-        isFirst ? 'export default all;' : 'module.exports = all;',
+        isFirst ? `export default [router, ${PACKED.map((_, i) => `m${i}`).join(', ')}];`
+          : `module.exports = [${given.map((names, i) => `{ __esModule: true, ${names.map((name) => `${name}: ${i ? `m${i - 1}` : 'router'}.${name}`).join(', ')} }`).join(', ')}];`,
       ].join('\n'),
       resolveDir: esm,
     },
@@ -203,6 +204,10 @@ export const { ${[...taken[id]].join(', ')} } = all;`,
     for (const name of names?.split(',') ?? []) taken[id].add(name.trim().split(' ')[0]);
     for (const [, name] of all ? firstGo.matchAll(new RegExp(`\\b${all}\\.(\\w+)`, 'g')) : []) taken[id].add(name);
   }
+  const lists = Object.fromEntries([...firstGo.matchAll(/^__export\((\w+), \{([^}]*)\}\);$/gm)].map(([, list, names]) => [list, [...names.matchAll(/(\w+): \(\) =>/g)].map(([, name]) => name)]));
+  const all = /^var stdin_default = \[(.+)\];$/m.exec(firstGo)?.[1].split(', ').map((list) => lists[list]) ?? [];
+  if (all.length !== PACKED.length + 1 || !all.every(Boolean)) fail("Raptor couldn't pack this copy of Next.");
+  given.push(...all);
   put(path.join(client, 'raptor.js'), await bundle(false));
 }
 
