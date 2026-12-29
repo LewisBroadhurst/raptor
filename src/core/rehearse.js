@@ -10,6 +10,7 @@ import {
 	MODE_HYDRATE,
 	VNODE_MARKER
 } from './constants';
+import { contextOf } from './create-context';
 import { Fragment } from './create-element';
 import { doRender } from './diff/index';
 import options from './options';
@@ -120,12 +121,7 @@ function visit(vnode, old, context, force) {
 	let c, drawn;
 	const isClass = type.prototype && type.prototype.render;
 	try {
-		const provider = type.contextType && context[type.contextType._id];
-		const value = type.contextType
-			? provider
-				? provider.props.value
-				: type.contextType._defaultValue
-			: context;
+		const value = contextOf(type, context);
 		if (real) {
 			if (
 				!(force && (real._bits & COMPONENT_FORCE || vnode == old)) &&
@@ -187,13 +183,12 @@ function visit(vnode, old, context, force) {
 	if (!c || !c._vnode) return;
 	if (c.__hooks) c.__hooks._pendingEffects = [];
 	options.diffed(c._vnode);
-	if (c.getChildContext) context = assign({}, context, c.getChildContext());
-	if (type._id) context[type._id] = c;
+	if (type._id) context = { ...context, [type._id]: c };
 	if (drawn && drawn.type === Fragment && drawn.key == null)
 		drawn = drawn.props.children;
 	visitAll(drawn, real && old._children, context);
 	// Those who read a context change with it, wherever they are.
-	if (real && type._id && real.props.value != props.value)
+	if (real && type._id && !Object.is(real.props.value, props.value))
 		real._readers.forEach(r => {
 			if (!seen.has(r) && r._vnode)
 				visit(r._vnode, r._vnode, { ...r._globalContext, [type._id]: c }, true);

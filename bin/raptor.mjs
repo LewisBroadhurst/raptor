@@ -47,6 +47,7 @@ const LIBRARY = {
   'react-dom/index.js': ['../react/raptor.js', 'ReactDOM'],
   'react-dom/client.js': ['../react/raptor.js', 'Client'],
 };
+const LIBRARY_NAMES = Object.values(LIBRARY).map(([, name]) => name);
 // Next's files that Raptor's router stands in for.
 const ROUTER = ['client/sequential-call-server', 'client/components/navigator', 'client/components/links', 'client/components/layout-router', 'lib/framework/boundary-components', 'client/react-client-callbacks/on-recoverable-error'];
 // Next's files that go in the same file as the router. The rest of Next, and the
@@ -108,7 +109,11 @@ for (const name of Object.keys(before)) {
 }
 
 const library = {
-  entryPoints: [path.join(src, 'react.js')],
+  // Not an entry file with exports: esbuild would add its helpers for those.
+  stdin: {
+    contents: `import { ${LIBRARY_NAMES} } from './react.js';\nmodule.exports = { ${LIBRARY_NAMES} };`,
+    resolveDir: src,
+  },
   bundle: true, write: false, format: 'cjs', target: 'es2022',
   define: { STRESS: String(flag('stress')), LOG_PARTS: 'false', SLICE_MS: flag('stress') ? '-1' : '5' },
   minify: !flag('debug'),

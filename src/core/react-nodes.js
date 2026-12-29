@@ -3,6 +3,7 @@
 import { BaseComponent } from './component';
 import { createElement, createVNode, Fragment } from './create-element';
 import { SVG_NAMESPACE, VNODE_MARKER } from './constants';
+import { isArray, isOnly } from './util';
 
 export const ELEMENT = Symbol.for('react.transitional.element');
 const LAZY = Symbol.for('react.lazy');
@@ -17,6 +18,9 @@ const converted = new WeakMap();
 
 /** The props of what came in the page's data, not drawn by a component. */
 export const fromServer = new WeakSet();
+
+/** Whether React would call it an element: made here, or in the page's data. */
+export const isElement = x => !!x && x.$$typeof === ELEMENT;
 
 export const isLazy = x => x.$$typeof === LAZY;
 export const read = lazy => lazy._init(lazy._payload);
@@ -84,10 +88,7 @@ function loaded(wrapper) {
 export function toVNode(el) {
 	let vnode = converted.get(el);
 	if (!vnode) {
-		vnode = createElement(
-			resolveType(el.type),
-			el.key == null ? el.props : { ...el.props, key: el.key }
-		);
+		vnode = createVNode(el.type, el.props, el.key);
 		converted.set(el, vnode);
 		fromServer.add(vnode.props);
 	}
@@ -102,7 +103,7 @@ export function coerce(child, namespace) {
 			if (!lazyNodes.has(child)) {
 				try {
 					child = read(child);
-					if (child == null || typeof child != 'object' || Array.isArray(child))
+					if (child == null || typeof child != 'object' || isArray(child))
 						return child;
 					continue;
 				} catch (e) {
@@ -134,7 +135,7 @@ export function needsCode(x) {
 			return true;
 		}
 		if (needsCode(x)) return true;
-	} else if (Array.isArray(x)) {
+	} else if (isArray(x)) {
 		if (x.some(needsCode)) return true;
 	} else if (x.$$typeof === ELEMENT) {
 		const { type, props } = x;
@@ -171,7 +172,7 @@ const settledOwn = new WeakSet();
 
 /** An element from the server that is attached as a part of its own. */
 export const isPart = type =>
-	typeof type == 'string' && !/^(html|head|body)$/.test(type);
+	typeof type == 'string' && !isOnly(type);
 
 export const ALL = 1;
 const NOTE = 2;
@@ -223,7 +224,7 @@ export function settle(root, own, how) {
 		const x = stack.pop();
 		if (!x || typeof x != 'object' || settled.has(x) || seen.has(x)) continue;
 		seen.add(x);
-		if (Array.isArray(x)) {
+		if (isArray(x)) {
 			for (const y of x) if (y && typeof y == 'object') stack.push(y);
 		} else if (isLazy(x)) wait(x);
 		else if (x.$$typeof === ELEMENT) {
@@ -278,7 +279,8 @@ const ATTR = {
 };
 const claimed = new WeakSet();
 
-const attrsOf = p => {
+/** The attributes for these props. */
+export const attrsOf = p => {
 	const out = {};
 	for (const k in p) {
 		const v = p[k];
@@ -312,32 +314,34 @@ export function ensure(type, attrs, shared) {
 	return el;
 }
 
-function Hoist() {}
-Hoist.prototype = new BaseComponent();
-Hoist.prototype.render = () => null;
-Hoist.prototype.componentDidMount = function () {
-	const { t, p } = this.props;
-	const attrs = attrsOf(p);
-	const shared = t == 'script' || t == 'style' || p.rel == 'stylesheet';
-	const el = ensure(t, attrs, shared);
-	if (t == 'title' || t == 'style') {
-		const text = [].concat(p.children).join('');
-		if (el.textContent != text) el.textContent = text;
+/** A tag drawn anywhere that belongs in the head. */
+class Hoist extends BaseComponent {
+	render() {
+		return null;
 	}
-	if (!shared) claimed.add((this.el = el));
-};
-Hoist.prototype.componentWillUnmount = function () {
-	if (this.el) this.el.remove();
-	this.el = null;
-};
-Hoist.prototype.componentDidUpdate = function (prev) {
-	const a = attrsOf(this.props.p);
-	const b = attrsOf(prev.p);
-	if (
-		'' + this.props.p.children != '' + prev.p.children ||
-		JSON.stringify(a) != JSON.stringify(b)
-	) {
-		this.componentWillUnmount();
-		this.componentDidMount();
+	componentDidMount() {
+		const { t, p } = this.props;
+		const attrs = attrsOf(p);
+		const shared = t == 'script' || t == 'style' || p.rel == 'stylesheet';
+		const el = ensure(t, attrs, shared);
+		if (t == 'title' || t == 'style') {
+			const text = [].concat(p.children).join('');
+			if (el.textContent != text) el.textContent = text;
+		}
+		if (!shared) claimed.add((this.el = el));
 	}
-};
+	componentWillUnmount() {
+		if (this.el) this.el.remove();
+		this.el = null;
+	}
+	componentDidUpdate({ p: before }) {
+		const { p } = this.props;
+		if (
+			'' + p.children != '' + before.children ||
+			JSON.stringify(attrsOf(p)) != JSON.stringify(attrsOf(before))
+		) {
+			this.componentWillUnmount();
+			this.componentDidMount();
+		}
+	}
+}

@@ -5,17 +5,12 @@ export let i = 0;
 
 export function createContext(defaultValue) {
 	function Context(props) {
-		if (!this.getChildContext) {
-			/** @type {Set<import('./internal').Component> | null} */
-			let subs = new Set();
-			let ctx = {};
-			ctx[Context._id] = this;
-
-			this.getChildContext = () => ctx;
+		if (!this._readers) {
+			/** @type {Set<import('./internal').Component>} */
+			const subs = (this._readers = new Set());
 
 			this.shouldComponentUpdate = function (_props) {
-				// @ts-expect-error even
-				if (this.props.value != _props.value) {
+				if (!Object.is(this.props.value, _props.value)) {
 					subs.forEach(c => {
 						c._bits |= COMPONENT_FORCE;
 						enqueueRender(c);
@@ -23,7 +18,6 @@ export function createContext(defaultValue) {
 				}
 			};
 
-			this._readers = subs;
 			this.sub = c => {
 				if (c._rehearsed) return;
 				subs.add(c);
@@ -49,4 +43,11 @@ export function createContext(defaultValue) {
 	Context.Provider = Context.Consumer.contextType = Context;
 
 	return Context;
+}
+
+/** What a class gets as `this.context`, as in React: one context's value, or nothing. */
+export function contextOf({ contextType }, contexts) {
+	if (!contextType) return {};
+	const provider = contexts[contextType._id];
+	return provider ? provider.props.value : contextType._defaultValue;
 }

@@ -1,38 +1,22 @@
 // The browser's `react`, `react/jsx-runtime`, `react-dom` and
 // `react-dom/client`, in one file because they share state.
 import {
-	cloneElement as coreClone,
+	cloneElement,
 	Component,
 	createContext,
 	createElement,
+	createPortal,
 	createRef,
 	Fragment,
 	hydrate,
 	options,
 	render
 } from 'preact';
-import * as hooks from 'preact/hooks';
-import { createVNode } from './core/create-element';
 import {
-	ALL,
-	builtins,
-	ELEMENT,
-	ensure,
-	settle,
-	toVNode
-} from './core/react-nodes';
-import { VNODE_MARKER } from './core/constants';
-import { hurry } from './core/slice';
-import { Children } from './compat/Children';
-import { forwardRef } from './compat/forwardRef';
-import { memo } from './compat/memo';
-import { createPortal } from './compat/portals';
-import { PureComponent } from './compat/PureComponent';
-import { use, useSyncExternalStore } from './compat/render';
-import { lazy, Suspense } from './compat/suspense';
-
-const {
+	afterNextFrame,
 	fail,
+	finish,
+	LATE_TIMEOUT,
 	self,
 	transition,
 	useCallback,
@@ -46,16 +30,27 @@ const {
 	useMemo,
 	useReducer,
 	useRef,
-	useState
-} = hooks;
+	useState,
+	waitForLate
+} from 'preact/hooks';
+import { createVNode } from './core/create-element';
+import {
+	ALL,
+	attrsOf,
+	builtins,
+	ensure,
+	isElement,
+	settle
+} from './core/react-nodes';
+import { hurry } from './core/slice';
+import { Children } from './compat/Children';
+import { forwardRef } from './compat/forwardRef';
+import { memo } from './compat/memo';
+import { PureComponent } from './compat/PureComponent';
+import { use, useSyncExternalStore } from './compat/render';
+import { lazy, Suspense } from './compat/suspense';
 
 const version = '19.3.0';
-const isValidElement = x => !!x && x.$$typeof === ELEMENT;
-
-function cloneElement(el, ...rest) {
-	return coreClone(el.constructor === VNODE_MARKER ? el : toVNode(el), ...rest);
-}
-
 function jsx(type, props, key) {
 	if ('ref' in props && typeof type != 'function') {
 		const { ref, ...rest } = props;
@@ -77,8 +72,8 @@ function startTransition(fn, onError = reportError, late) {
 	const previous = transition.current;
 	const t = (transition.current = { n: 1, done: [], late });
 	const end = () => {
-		if (result && result.then) hooks.waitForLate(t);
-		hooks.finish(t);
+		if (result && result.then) waitForLate(t);
+		finish(t);
 	};
 	let result;
 	try {
@@ -146,10 +141,10 @@ function useDeferredValue(value, initial) {
 		// After what is new is on screen. By then it may be newer still.
 		if (live && !next.due) {
 			next.due = true;
-			hooks.afterNextFrame(() => {
+			afterNextFrame(() => {
 				next.due = false;
 				next.swap();
-			}, hooks.LATE_TIMEOUT);
+			}, LATE_TIMEOUT);
 		}
 		return () => (live = false);
 	}, [value, shown]);
@@ -315,7 +310,7 @@ export const React = {
 	createElement,
 	createRef,
 	forwardRef,
-	isValidElement,
+	isValidElement: isElement,
 	lazy,
 	memo,
 	startTransition: fn => void startTransition(fn),
@@ -364,38 +359,11 @@ function flushSync(fn) {
 	}
 }
 
-const link = (rel, href, o = {}) =>
-	void ensure(
-		'link',
-		{
-			rel,
-			href,
-			as: o.as,
-			crossorigin: o.crossOrigin,
-			integrity: o.integrity,
-			type: o.type,
-			nonce: o.nonce,
-			fetchpriority: o.fetchPriority,
-			imagesrcset: o.imageSrcSet,
-			imagesizes: o.imageSizes,
-			media: o.media,
-			'data-precedence': o.precedence
-		},
-		true
-	);
-const script = (src, o = {}) =>
-	void ensure(
-		'script',
-		{
-			src,
-			async: '',
-			type: o.type,
-			crossorigin: o.crossOrigin,
-			integrity: o.integrity,
-			nonce: o.nonce
-		},
-		true
-	);
+/** Adds a tag to the head, unless the page has it. `options` are named as in React. */
+const link = (rel, href, options) =>
+	void ensure('link', attrsOf({ ...options, rel, href }), true);
+const script = (src, options) =>
+	void ensure('script', attrsOf({ ...options, as: null, src, async: true }), true);
 
 // The names the Flight client calls to fetch a page's files early.
 const hints = {
@@ -406,7 +374,7 @@ const hints = {
 	L: (href, as, o) => link('preload', href, { ...o, as }),
 	m: (href, o) => link('modulepreload', href, o),
 	X: script,
-	S: (href, precedence, o) => link('stylesheet', href, { ...o, precedence }),
+	S: (href, precedence, o) => link('stylesheet', href, { ...o, as: null, precedence }),
 	M: (src, o) => script(src, { ...o, type: 'module' })
 };
 

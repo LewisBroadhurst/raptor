@@ -5,9 +5,7 @@ import {
 	COMPONENT_FORCE,
 	COMPONENT_PENDING_ERROR,
 	COMPONENT_PROCESSING_EXCEPTION,
-	EMPTY_ARR,
 	EMPTY_OBJ,
-	MATHML_TOKEN_ELEMENTS,
 	MATH_NAMESPACE,
 	MODE_HYDRATE,
 	MODE_SUSPENDED,
@@ -18,8 +16,10 @@ import {
 	VNODE_MARKER,
 	XHTML_NAMESPACE
 } from '../constants';
+import { contextOf } from '../create-context';
 import { Fragment } from '../create-element';
 import options from '../options';
+import { _catchError } from './catch-error';
 import { assign, isOnly, removeNode, slice } from '../util';
 import { diffChildren } from './children';
 import { defer, watch } from './later';
@@ -82,7 +82,7 @@ export function diff(
 	// If the previous diff bailed out, resume creating/hydrating into the DOM
 	// that was kept while suspended (server-rendered, or already in the
 	// container we rendered into). `tmp` holds the stored excess node until the
-	// options._diff call below.
+	// range is claimed below.
 	if (
 		oldVNode._flags & MODE_SUSPENDED &&
 		// @ts-expect-error This is MODE_HYDRATE or 0
@@ -101,8 +101,6 @@ export function diff(
 		}
 		oldDom = excessDomChildren[0] || oldDom;
 	}
-
-	if ((tmp = options._diff)) tmp(newVNode);
 
 	// A Suspense boundary claims the range React's server marked for it.
 	let rangeStop, wait;
@@ -146,15 +144,7 @@ export function diff(
 				newProps = newVNode.props;
 			const isClassComponent = (tmp = newType.prototype) && tmp.render;
 
-			// Necessary for createContext api. Setting this property will pass
-			// the context value as `this.context` just for this component.
-			tmp = newType.contextType;
-			const provider = tmp && globalContext[tmp._id];
-			const componentContext = tmp
-				? provider
-					? provider.props.value
-					: tmp._defaultValue
-				: globalContext;
+			const componentContext = contextOf(newType, globalContext);
 
 			// Get component and set it to `c`
 			if ((c = oldVNode._component)) {
@@ -177,7 +167,7 @@ export function diff(
 					c.constructor = newType;
 					c.render = doRender;
 				}
-				if (provider) provider.sub(c);
+				if ((tmp = newType.contextType) && (tmp = globalContext[tmp._id])) tmp.sub(c);
 
 				if (!c.state) c.state = {};
 				c._globalContext = globalContext;
@@ -209,25 +199,14 @@ export function diff(
 
 			// Invoke pre-render lifecycle methods
 			if (!oldVNode._component) {
-				if (
-					isClassComponent &&
-					!newType.getDerivedStateFromProps &&
-					c.componentWillMount
-				) {
-					c.componentWillMount();
-				}
+				if (isClassComponent) callOld(c, 'componentWillMount');
 
 				if (isClassComponent && c.componentDidMount) {
 					c._renderCallbacks.push(c.componentDidMount);
 				}
 			} else {
-				if (
-					newProps !== oldProps &&
-					isClassComponent &&
-					!newType.getDerivedStateFromProps &&
-					c.componentWillReceiveProps
-				) {
-					c.componentWillReceiveProps(newProps, componentContext);
+				if (isClassComponent && newProps !== oldProps) {
+					callOld(c, 'componentWillReceiveProps', newProps, componentContext);
 				}
 
 				if (
@@ -253,13 +232,9 @@ export function diff(
 					}
 
 					newVNode._dom = oldVNode._dom;
-					newVNode._children = oldVNode._children;
-					newVNode._children.some(vnode => {
-						if (vnode) vnode._parent = newVNode;
-					});
+					adopt(newVNode, oldVNode._children);
 
-					EMPTY_ARR.push.apply(c._renderCallbacks, c._stateCallbacks);
-					c._stateCallbacks = [];
+					c._renderCallbacks.push(...c._stateCallbacks.splice(0));
 
 					if (c._renderCallbacks.length) {
 						commitQueue.push(c);
@@ -273,8 +248,8 @@ export function diff(
 					break outer;
 				}
 
-				if (c.componentWillUpdate) {
-					c.componentWillUpdate(newProps, c._nextState, componentContext);
+				if (isClassComponent) {
+					callOld(c, 'componentWillUpdate', newProps, c._nextState, componentContext);
 				}
 
 				if (isClassComponent && c.componentDidUpdate) {
@@ -302,16 +277,14 @@ export function diff(
 			} while (c._bits & COMPONENT_DIRTY && --remaining);
 
 			if (isClassComponent) {
-				EMPTY_ARR.push.apply(c._renderCallbacks, c._stateCallbacks);
-				c._stateCallbacks = [];
+				c._renderCallbacks.push(...c._stateCallbacks.splice(0));
 			}
 
 			// Handle setState called in render, see #2553
 			c.state = c._nextState;
 
-			if (c.getChildContext) {
-				globalContext = assign({}, globalContext, c.getChildContext());
-			}
+			// A context: what is below reads it from here.
+			if (newType._id) globalContext = { ...globalContext, [newType._id]: c };
 
 			if (
 				isClassComponent &&
@@ -464,18 +437,13 @@ export function diff(
 				newVNode._dom = oldVNode._dom;
 			}
 
-			if (!newVNode._children) {
-				newVNode._children = oldVNode._children || [];
-			}
-			newVNode._children.some(vnode => {
-				if (vnode) vnode._parent = newVNode;
-			});
+			adopt(newVNode, newVNode._children || oldVNode._children || []);
 
 			if (!(e && e.then)) markAsForce(newVNode);
 			if ((tmp = oldVNode._component) && tmp._vnode != newVNode) {
 				(newVNode._component = tmp)._vnode = newVNode;
 			}
-			options._catchError(e, newVNode, oldVNode);
+			_catchError(e, newVNode, oldVNode);
 		}
 	} else if (
 		oldVNode._original &&
@@ -487,10 +455,7 @@ export function diff(
 	) {
 		// The very same element: nothing in it changed, whether attached or not.
 		oldDom = newVNode._dom = oldVNode._dom;
-		newVNode._children = oldVNode._children;
-		newVNode._children.some(vnode => {
-			if (vnode) vnode._parent = newVNode;
-		});
+		adopt(newVNode, oldVNode._children);
 		if ((newVNode._part = oldVNode._part)) newVNode._part.vnode = newVNode;
 	} else {
 		oldDom = newVNode._dom = diffElementNodes(
@@ -510,6 +475,13 @@ export function diff(
 	if ((tmp = options.diffed)) tmp(newVNode);
 
 	return oldDom;
+}
+
+/** Calls an old lifecycle by either of its names. As in React, not beside the new ones. */
+function callOld(c, name, ...args) {
+	if (c.constructor.getDerivedStateFromProps || c.getSnapshotBeforeUpdate) return;
+	if (c[name]) c[name](...args);
+	if (c['UNSAFE_' + name]) c['UNSAFE_' + name](...args);
 }
 
 /**
@@ -547,6 +519,14 @@ function isSameTag(dom, type, props) {
 	);
 }
 
+/** Keeps children that are not drawn again. */
+function adopt(vnode, children) {
+	vnode._children = children;
+	children.forEach(child => {
+		if (child) child._parent = vnode;
+	});
+}
+
 function markAsForce(vnode) {
 	if (vnode) {
 		if (vnode._component) vnode._component._bits |= COMPONENT_FORCE;
@@ -576,7 +556,7 @@ export function commitRoot(commitQueue, root, refQueue) {
 				cb.call(c);
 			});
 		} catch (e) {
-			options._catchError(e, c._vnode);
+			_catchError(e, c._vnode);
 		}
 	});
 }
@@ -668,8 +648,10 @@ function diffElementNodes(
 		// Without `is`, the parent doubles as the creation options so its
 		// `customElementRegistry` (scoped registries on shadow roots/elements) is
 		// inherited. The spec throws when `is` and a registry are both passed.
-		if (isOnly(nodeType) && doc[nodeType == 'html' ? 'documentElement' : nodeType]) {
-			dom = doc[nodeType == 'html' ? 'documentElement' : nodeType];
+		const only =
+			isOnly(nodeType) && doc[nodeType == 'html' ? 'documentElement' : nodeType];
+		if (only) {
+			dom = only;
 			while (dom.attributes[0]) dom.removeAttributeNode(dom.attributes[0]);
 		} else if (nodeType == 'script') {
 			// As React does: a script drawn by a component never runs.
@@ -688,8 +670,6 @@ function diffElementNodes(
 		// we are creating a new node, so we can assume this is a new subtree (in
 		// case we are hydrating), this deopts the hydrate
 		if (isHydrating) {
-			if (options._hydrationMismatch)
-				options._hydrationMismatch(newVNode, excessDomChildren);
 			isHydrating = false;
 		}
 		// we created a new parent, so none of the previously attached children can be reused:
@@ -751,7 +731,8 @@ function diffElementNodes(
 		for (i in newProps) {
 			value = newProps[i];
 			if (i == 'children') {
-				newChildren = value;
+				// As in React, what is in a <noscript> is for the server.
+				if (nodeType != 'noscript') newChildren = value;
 			} else if (i == 'dangerouslySetInnerHTML') {
 				newHtml = value;
 			} else if (i == 'value') {
@@ -763,7 +744,9 @@ function diffElementNodes(
 					typeof value == 'function' ||
 					// The server numbered its ids its own way.
 					(typeof value == 'string' && value.includes('_pid'))) &&
-				oldProps[i] !== value
+				oldProps[i] !== value &&
+				// Null is the same as nothing at all.
+				(oldProps[i] ?? value) != NULL
 			) {
 				set(dom, i, value, oldProps[i], namespace);
 			}
@@ -786,12 +769,7 @@ function diffElementNodes(
 		} else {
 			if (oldHtml) defer(dom, assign)(dom, { textContent: '' });
 
-			if (
-				nodeType == 'foreignObject' ||
-				(namespace == MATH_NAMESPACE && MATHML_TOKEN_ELEMENTS.test(nodeType))
-			) {
-				namespace = XHTML_NAMESPACE;
-			}
+			if (nodeType == 'foreignObject') namespace = XHTML_NAMESPACE;
 
 			if (isHydrating && fromServer.has(newProps) && isPart(nodeType)) {
 				const parent = parentDom,
@@ -853,14 +831,7 @@ function diffElementNodes(
 			(!isHydrating || nodeType == 'textarea') &&
 			(inputValue != UNDEFINED || checked != UNDEFINED || nodeType == 'progress')
 		) {
-			defer(dom, setControl, true)(
-				dom,
-				nodeType,
-				inputValue,
-				checked,
-				oldProps,
-				namespace
-			);
+			defer(dom, setControl, true)(dom, nodeType, inputValue, checked);
 		}
 	}
 
@@ -868,24 +839,22 @@ function diffElementNodes(
 }
 
 /** Sets what the reader can change too: compared to the page, not to the last props. */
-function setControl(dom, nodeType, inputValue, checked, oldProps, namespace) {
-	let i = 'value';
+function setControl(dom, nodeType, inputValue, checked) {
 	if (nodeType == 'progress' && inputValue == NULL) {
-		dom.removeAttribute(i);
+		dom.removeAttribute('value');
 	} else if (
 		inputValue != UNDEFINED &&
 		// #2756 For the <progress>-element the initial value is 0,
 		// despite the attribute not being present. When the attribute
 		// is missing the progress bar is treated as indeterminate.
 		// To fix that we'll always update it when it is 0 for progress elements
-		(inputValue !== dom[i] || (nodeType == 'progress' && !inputValue))
+		(inputValue !== dom.value || (nodeType == 'progress' && !inputValue))
 	) {
-		setProperty(dom, i, inputValue, oldProps[i], namespace);
+		setProperty(dom, 'value', inputValue);
 	}
 
-	i = 'checked';
-	if (checked != UNDEFINED && checked != dom[i]) {
-		setProperty(dom, i, checked, oldProps[i], namespace);
+	if (checked != UNDEFINED && checked != dom.checked) {
+		setProperty(dom, 'checked', checked);
 	}
 }
 
@@ -939,7 +908,7 @@ function diffElementChildren(
 
 	// Remove children that are not part of any vnode.
 	// The browser, extensions and Next add their own to these three.
-	if (excessDomChildren && !/^(html|head|body)$/.test(newVNode.type))
+	if (excessDomChildren && !isOnly(newVNode.type))
 		excessDomChildren.some(removeNode);
 
 	// diffChildren leaves its first child here, right only for a component.
@@ -971,7 +940,7 @@ export function applyRef(ref, value, vnode, owner) {
 			}
 		} else ref.current = value;
 	} catch (e) {
-		options._catchError(e, vnode);
+		_catchError(e, vnode);
 	}
 }
 
@@ -996,7 +965,7 @@ export function unmount(vnode, parentVNode, skipRemove) {
 			try {
 				r.componentWillUnmount();
 			} catch (e) {
-				options._catchError(e, parentVNode);
+				_catchError(e, parentVNode);
 			}
 		}
 
@@ -1045,5 +1014,5 @@ const remove = node => {
 
 /** The `.render()` method for a PFC backing instance. */
 export function doRender(props, state, context) {
-	return this.constructor(props, context);
+	return this.constructor(props, this.constructor.contextType && context);
 }

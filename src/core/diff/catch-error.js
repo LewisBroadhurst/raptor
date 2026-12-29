@@ -3,8 +3,48 @@ import {
 	COMPONENT_DIRTY,
 	COMPONENT_PENDING_ERROR,
 	COMPONENT_PROCESSING_EXCEPTION,
-	COMPONENT_FORCE
+	COMPONENT_FORCE,
+	MODE_HYDRATE,
+	UNDEFINED
 } from '../constants';
+
+/** Leaves a component that waits for a promise to its Suspense. False if it has none. */
+function suspend(promise, suspended, oldVNode) {
+	const c = suspended._component;
+	// The effects of this draw are off: the next one sets them up again.
+	if (c && c.__hooks) {
+		c.__hooks._pendingEffects = c._renderCallbacks = [];
+		c.__hooks._list.forEach(hook => (hook._pendingArgs = UNDEFINED));
+	}
+	const drawLater = () => {
+		// It still has its place among its siblings.
+		suspended._original = oldVNode._original || 1;
+		const retry = () => c._parentDom && c.forceUpdate();
+		promise.then(retry, retry);
+		return true;
+	};
+
+	// A page change that isn't ready: keep the page on screen.
+	if (c && c._held && oldVNode && oldVNode._component) {
+		c._threw = 1;
+		return drawLater();
+	}
+
+	for (let vnode = suspended; (vnode = vnode._parent); ) {
+		const component = vnode._component;
+		if (component && component._childDidSuspend) {
+			// A component that suspends before ever committing has no state
+			// worth keeping; mounted ones keep their hooks while parked.
+			if (oldVNode && !oldVNode._component) c.__hooks = UNDEFINED;
+			// Only the root is above it, with nothing to show meanwhile. The page
+			// stays, and so does this place: as it was, or empty if it is new.
+			if (component.props._isRoot && !(suspended._flags & MODE_HYDRATE))
+				return drawLater();
+			component._childDidSuspend(promise, suspended);
+			return true;
+		}
+	}
+}
 
 /**
  * Find the closest error boundary to a thrown error and call it
@@ -13,9 +53,10 @@ import {
  * for unmounting when this parameter is the highest parent that was being
  * unmounted)
  * @param {import('../internal').VNode} [oldVNode]
- * @param {import('../internal').ErrorInfo} [errorInfo]
  */
-export function _catchError(error, vnode, oldVNode, errorInfo) {
+export function _catchError(error, vnode, oldVNode) {
+	if (error && error.then && suspend(error, vnode, oldVNode)) return;
+
 	/** @type {import('../internal').Component} */
 	let component,
 		/** @type {import('../internal').ComponentType} */
@@ -40,7 +81,7 @@ export function _catchError(error, vnode, oldVNode, errorInfo) {
 				}
 
 				if (component.componentDidCatch) {
-					component.componentDidCatch(error, errorInfo || {});
+					component.componentDidCatch(error, { componentStack: '' });
 					handled = 1;
 				}
 

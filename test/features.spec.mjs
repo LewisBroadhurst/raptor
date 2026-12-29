@@ -127,6 +127,35 @@ const TRIES = {
  'many rows that each tell another': ['/boxes', async (p) => { await p.evaluate(() => { window.sorted = 0; const { sort } = Array.prototype; Array.prototype.sort = function (by) { window.sorted += this.length; return sort.call(this, by); }; }); await p.click('#all'); await p.waitForSelector('#drawn:not(:empty)'); const drawn = (await p.textContent('#drawn')).split(','); return `${await p.textContent('#boxes') === '1'.repeat(300)} ${['box', 'mark'].map((x) => drawn.filter((y) => y === x).length)} ${await p.evaluate(() => window.sorted < 5000)}`; }],
 };
 
+// Changes every field on the page as a reader would, and tells which handlers heard of it, in what order.
+const change = (p) => p.evaluate(() => {
+  const out = [];
+  for (const el of document.querySelectorAll('section input, section textarea, section select, section my-el')) {
+    window.__log = [];
+    const set = (v) => Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v);
+    if (/checkbox|radio/.test(el.type)) el.click();
+    else {
+      if (el.localName === 'select') el.selectedIndex = 1 - el.selectedIndex;
+      else if (el.type === 'color') set(el.value === '#000001' ? '#000002' : '#000001');
+      else if (el.localName !== 'my-el' && el.type !== 'file') set(el.value === '7' ? '8' : '7');
+      for (const type of ['input', 'change', 'fooBar']) el.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+    out.push(`${el.localName} ${el.type}: ${window.__log.join(' ')}`);
+  }
+  return out.join('\n');
+});
+const attributes = (p) => p.evaluate(() => [...document.querySelectorAll('#attributes *, #slotted, my-el')].map((el) => `${el.localName} ${[...el.attributes].map((a) => `${a.name}=${a.name === 'style' ? el.style.cssText : a.value}`).sort().join(' ')} ${el.value} ${el.checked}`).join('\n'));
+const eachWay = (look) => async (p) => {
+  const o = [await look(p)];
+  for (const press of ['#step', '#round', '#step']) { await p.click(press); await p.waitForTimeout(100); o.push(await look(p)); }
+  return o.join('\n\n');
+};
+Object.assign(TRIES, {
+ 'onChange and onInput of every kind of field': ['/props', eachWay(change)],
+ 'attributes, styles and what a library adds to an element': ['/props', async (p) => `${await eachWay(attributes)(p)} ${await p.evaluate(() => window.__same)}`],
+ 'a context that goes from null to undefined': ['/props', async (p) => { const o = []; for (let i = 0; i < 6; i++) { o.push(await p.textContent('#value')); await p.click('#value'); await p.waitForTimeout(50); } return o.join(' | '); }],
+});
+
 // Data a component is given and doesn't show, such as what is in a closed drawer, holds up nothing.
 // It is late until we ask for /late/open, so none of this depends on how fast anything is.
 const late = (p, id) => p.request.get(new URL(`/late/open?id=${id}`, p.url()).href);
