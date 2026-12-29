@@ -52,15 +52,15 @@ JavaScript an average page downloads, gzipped, on production builds of eleven si
 | --- | --- | --- | --- |
 | [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 48 KB | 67% |
 | [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 94 KB | 51% |
-| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
-| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
-| [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard), 19 pages | 472 KB | 371 KB | 21% |
+| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 258 KB | 28% |
+| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 364 KB | 266 KB | 27% |
+| [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard), 19 pages | 473 KB | 372 KB | 21% |
 | [TailAdmin](https://github.com/TailAdmin/free-nextjs-admin-dashboard), 17 pages | 379 KB | 279 KB | 26% |
-| [Fumadocs example](https://github.com/fuma-nama/fumadocs/tree/dev/examples/next), 3 pages | 276 KB | 178 KB | 35% |
-| [Magic Portfolio](https://github.com/once-ui-system/magic-portfolio), 19 pages | 334 KB | 236 KB | 29% |
+| [Fumadocs example](https://github.com/fuma-nama/fumadocs/tree/dev/examples/next), 3 pages | 276 KB | 178 KB | 36% |
+| [Magic Portfolio](https://github.com/once-ui-system/magic-portfolio), 19 pages | 334 KB | 235 KB | 29% |
 | [Tailwind blog](https://github.com/timlrx/tailwind-nextjs-starter-blog), 54 pages, built with webpack | 256 KB | 159 KB | 38% |
-| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template), 9 pages | 544 KB | 446 KB | 18% |
-| [Mantine dashboard](https://github.com/design-sparx/mantine-analytics-dashboard), 39 pages | 877 KB | 781 KB | 11% |
+| [Mantis](https://github.com/codedthemes/mantis-free-react-admin-template), 9 pages | 544 KB | 445 KB | 18% |
+| [Mantine dashboard](https://github.com/design-sparx/mantine-analytics-dashboard), 39 pages | 879 KB | 781 KB | 11% |
 
 Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. It's about the same with
 webpack. The open-source sites were moved to Next 16.5 first, and their figures include code
@@ -84,7 +84,7 @@ an earlier version that was about 6 KB bigger. StratDeck's live site still runs 
 
 - **The library** is a fork of [Preact](https://github.com/preactjs/preact) that reads React Server Components and
   attaches to a page in parts: what's on screen first, the rest when the browser is idle, and whatever you touch at
-  once. It's 16.1 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
+  once. It's 17.9 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
 - **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from
   the file Next already built, and keeps the layouts two pages share.
 - **The rest of Next** that every page loads is about 70 small files. Raptor packs what it needs of them into one,

@@ -1,6 +1,6 @@
 {
   "name": "@big-shared/raptor",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "A smaller React and router for the browser half of a Next.js site",
   "keywords": [
     "nextjs",
