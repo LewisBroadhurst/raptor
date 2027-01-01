@@ -8,9 +8,7 @@ const TYPES = ['text', 'checkbox', 'radio', 'file', 'range', 'color', 'number', 
 function Inputs({ step }) {
   return TYPES.map((type, i) => {
     const now = step ? TYPES[(i + 1) % TYPES.length] : type;
-    // React hears of these two at the click, before their `input` event. Raptor hears of them after it.
-    const box = /checkbox|radio/.test(now);
-    return <input key={i} onChange={log('change')} onInput={box ? undefined : log('input')} type={now} />;
+    return <input key={i} onChange={log('change')} onInput={log('input')} type={now} />;
   });
 }
 
