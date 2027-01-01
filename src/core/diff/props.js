@@ -34,9 +34,29 @@ const ATTRIBUTES = new Set(
 // Events by another name than React's.
 const EVENTS = { doubleclick: 'dblclick', focus: 'focusin', blur: 'focusout' };
 
-/** Whether React's `onChange` is told of each change to `el`, not of the last one. */
-const isText = el =>
-	/^(input|textarea)$/.test(el.localName) && !/fil|che|rad/.test(el.type);
+const usesInput = el =>
+	/^(input|textarea)$/.test(el.localName) && el.type != 'file';
+
+// A checkbox or radio changes at the click, before React reports input.
+// Use the native input event for both so a click on an already selected
+// radio does nothing. Read the target's current type, even on a parent form.
+function inputListeners(input, change, capture) {
+	function handleInput(e) {
+		const box = e.target.localName == 'input' && /^(checkbox|radio)$/.test(e.target.type);
+		const first = box ? change : input;
+		const last = box ? input : change;
+		if (this._listeners[first]) eventProxies[first].call(this, e);
+		if (this._listeners[last]) eventProxies[last].call(this, e);
+	}
+
+	return dom => {
+		const active = dom._listeners[input] || dom._listeners[change];
+		dom[active ? 'addEventListener' : 'removeEventListener']('input', handleInput, capture);
+	};
+}
+
+const bubbleInput = inputListeners('onInput', 'onChange', false);
+const captureInput = inputListeners('onInputCapture', 'onChangeCapture', true);
 
 const CAPTURE_REGEX = /(PointerCapture)$|Capture$/i;
 
@@ -99,6 +119,11 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 			if (PASSIVE.test(name))
 				useCapture = { capture: useCapture, passive: true };
 
+			if (name == 'onInput' || name == 'onChange') {
+				(useCapture ? captureInput : bubbleInput)(dom);
+				if (name == 'onInput') return;
+			}
+
 			// Infer correct casing for DOM built-in events: `onClick` -> `click`.
 			// Only names starting with an uppercase letter are lowercased, so
 			// camelCase custom events keep their casing: `onionChange` -> `ionChange`.
@@ -109,12 +134,6 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 
 			const change = value ? 'addEventListener' : 'removeEventListener';
 			dom[change](name, proxy, useCapture);
-			if (name == 'change') dom[change]('input', proxy, useCapture);
-			// React tells `onInput` before `onChange`: that one goes last again.
-			if (name == 'input' && dom._listeners.onChange) {
-				dom.removeEventListener(name, eventProxies.onChange);
-				dom.addEventListener(name, eventProxies.onChange);
-			}
 		}
 	} else if (typeof value == 'function' && /^(form)?action$/i.test(name)) {
 		// Run on submit, by react.js. The server wrote its own address and name
@@ -185,7 +204,7 @@ function createEventProxy(name) {
 			} else if (e[EVENT_DISPATCHED] < this._attached[name]) {
 				return;
 			}
-			if (/^onChange/.test(name) && e.type == (isText(e.target) ? 'change' : 'input'))
+			if (/^onChange/.test(name) && e.type == (usesInput(e.target) ? 'change' : 'input'))
 				return;
 			// Nothing in a shadow root is told of by `window.event`.
 			return urgently(
